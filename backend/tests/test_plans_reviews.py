@@ -84,7 +84,7 @@ def test_double_confirmation_flow_and_review_gate(env, couple):
     assert bad.status_code == 409
 
     # Round 2 before both first-round confirmations is refused.
-    r = b.post(f"/api/plans/{pid}/confirmations", json={"round": 2})
+    r = b.post(f"/api/plans/{pid}/confirmations", json={"round": 2, "version": 1})
     assert r.status_code == 409
     # One confirmation is not enough to call the plan agreed.
     detail = confirm(a, pid, 1)
@@ -96,7 +96,7 @@ def test_double_confirmation_flow_and_review_gate(env, couple):
     assert other_view["my_confirmations"]["agree"] is False
     assert other_view["partner_confirmations"]["agree"] is True
     # Bob confirming round 2 while round 1 is incomplete is still refused.
-    assert b.post(f"/api/plans/{pid}/confirmations", json={"round": 2}).status_code == 409
+    assert b.post(f"/api/plans/{pid}/confirmations", json={"round": 2, "version": 1}).status_code == 409
     assert b.post(f"/api/plans/{pid}/start").status_code == 409
 
     detail = confirm(b, pid, 1)
@@ -163,7 +163,8 @@ def test_any_edit_invalidates_both_rounds_and_marks_role_change(env, couple):
     assert new_rows == 0
     db.close()
     # Both must re-confirm round 1 on the new version; round 2 is refused until then.
-    assert a.post(f"/api/plans/{pid}/confirmations", json={"round": 2}).status_code == 409
+    assert a.post(f"/api/plans/{pid}/confirmations", json={"round": 1, "version": 1}).status_code == 409
+    assert a.post(f"/api/plans/{pid}/confirmations", json={"round": 2, "version": 2}).status_code == 409
     assert confirm(a, pid, 1)["state"] == "negotiating"
     assert confirm(b, pid, 1)["state"] == "agreed"
     # Changing only the boundaries also invalidates both rounds.
@@ -224,7 +225,7 @@ def test_withdraw_pause_resume_cancel(env, couple):
     detail = r.json()
     assert detail["state"] == "paused" and detail["paused_at"]
     assert detail["confirmations"]["ready"] == []
-    assert b.post(f"/api/plans/{pid}/confirmations", json={"round": 2}).status_code == 409
+    assert b.post(f"/api/plans/{pid}/confirmations", json={"round": 2, "version": 1}).status_code == 409
     assert b.post(f"/api/plans/{pid}/start").status_code == 409
     # Resume requires both to re-confirm readiness.
     r = a.post(f"/api/plans/{pid}/resume")
@@ -251,7 +252,7 @@ def test_withdraw_pause_resume_cancel(env, couple):
     assert detail["state"] == "cancelled" and detail["cancelled_at"]
     assert b.post(f"/api/plans/{pid}/resume").status_code == 409
     assert b.post(f"/api/plans/{pid}/start").status_code == 409
-    assert b.post(f"/api/plans/{pid}/confirmations", json={"round": 1}).status_code == 409
+    assert b.post(f"/api/plans/{pid}/confirmations", json={"round": 1, "version": 1}).status_code == 409
     assert b.delete(f"/api/plans/{pid}/confirmations/2").status_code == 409
     assert a.put(f"/api/plans/{pid}", json=_update_body(detail, title="取消后修改")).status_code == 409
 

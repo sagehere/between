@@ -162,17 +162,11 @@ def _key_from_args(args) -> str:
         return args.key
     if getattr(args, "key_file", None):
         return Path(args.key_file).read_text(encoding="utf-8").strip()
-    for env_key, file_env in (
-        ("APP_BACKUP_KEY", "APP_BACKUP_KEY_FILE"),
-        ("APP_ENCRYPTION_KEY", "APP_ENCRYPTION_KEY_FILE"),
-    ):
-        value = os.environ.get(env_key, "").strip()
-        if value:
-            return value
-        file_value = os.environ.get(file_env, "").strip()
-        if file_value and Path(file_value).is_file():
-            return Path(file_value).read_text(encoding="utf-8").strip()
-    return ""
+    value = os.environ.get("APP_BACKUP_KEY", "").strip()
+    filename = os.environ.get("APP_BACKUP_KEY_FILE")
+    if not value and filename and Path(filename).is_file():
+        value = Path(filename).read_text(encoding="utf-8").strip()
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:

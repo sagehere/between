@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from app.backup import BackupError, MAGIC, create_backup, read_backup_manifest, restore_backup
+from app.backup import main, BackupError, MAGIC, create_backup, read_backup_manifest, restore_backup
 from app.main import create_app
 from support import (
     ALICE_PASSWORD,
@@ -350,3 +350,11 @@ def test_encrypted_backup_restore_roundtrip(env, couple):
     result2 = restore_backup(backup_file, env.backup_key, target)
     assert result2["previous_db_moved_to"] and result2["previous_db_moved_to"] != str(target)
     assert target.exists()
+
+
+def test_backup_requires_separate_key(env, monkeypatch):
+    monkeypatch.delenv("APP_BACKUP_KEY", raising=False)
+    monkeypatch.delenv("APP_BACKUP_KEY_FILE", raising=False)
+    monkeypatch.setenv("APP_ENCRYPTION_KEY", env.encryption_key)
+    assert main(["create", "--db", str(env.settings.db_path), "--out", str(env.base)]) == 2
+    assert not list(env.base.glob("*.enc"))

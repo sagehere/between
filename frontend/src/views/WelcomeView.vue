@@ -19,6 +19,7 @@ const form = reactive({
   password: "",
   display_name: "",
   invite_code: "",
+  setup_token: "",
   space_name: "",
 });
 
@@ -64,6 +65,7 @@ async function submit() {
       data = await post("/api/auth/login", { username: form.username.trim(), password: form.password });
     } else if (mode.value === "setup") {
       data = await post("/api/auth/setup", {
+        setup_token: form.setup_token.trim(),
         username: form.username.trim(),
         password: form.password,
         display_name: form.display_name.trim(),
@@ -179,6 +181,10 @@ async function submit() {
             </label>
           </template>
           <template v-if="mode === 'setup'">
+            <label v-if="store.authStatus?.requires_setup_token" class="field">
+              <span class="label">初始化口令</span>
+              <input v-model="form.setup_token" type="password" placeholder="部署时生成的 APP_SETUP_TOKEN" required autocomplete="off" />
+            </label>
             <label class="field">
               <span class="label">小空间的名字 <small>可选</small></span>
               <input v-model="form.space_name" type="text" maxlength="40" placeholder="例如：我们的山湖" />

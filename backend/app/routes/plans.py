@@ -50,6 +50,7 @@ class PlanBody(BaseModel):
 
 
 class ConfirmBody(BaseModel):
+    version: int = Field(ge=1)
     round: int
 
 
@@ -257,6 +258,7 @@ def update_plan(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] in ("ended", "cancelled"):
         raise HTTPException(status_code=409, detail="已结束或已取消的计划不能再修改")
@@ -320,7 +322,10 @@ def confirm_plan(
 ) -> dict:
     if body.round not in (1, 2):
         raise HTTPException(status_code=422, detail="确认轮次只能是 1（商定计划）或 2（开始前再确认）")
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
+    if body.version != plan["version"]:
+        raise HTTPException(status_code=409, detail="计划已更改，请重新查看内容后再确认")
     if plan["lifecycle"] == "paused":
         raise HTTPException(status_code=409, detail="计划已暂停，请先恢复后再确认")
     if plan["lifecycle"] != "active":
@@ -366,6 +371,7 @@ def withdraw_confirmation(
 ) -> dict:
     if round_no not in (1, 2):
         raise HTTPException(status_code=422, detail="确认轮次只能是 1 或 2")
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] != "active" or plan["started_at"]:
         raise HTTPException(status_code=409, detail="当前状态不能撤回确认；您可以直接暂停或取消计划")
@@ -397,6 +403,7 @@ def pause_plan(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] != "active":
         raise HTTPException(status_code=409, detail="只有进行中的计划可以暂停")
@@ -419,6 +426,7 @@ def resume_plan(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] != "paused":
         raise HTTPException(status_code=409, detail="只有暂停中的计划可以恢复")
@@ -442,6 +450,7 @@ def cancel_plan(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] in ("ended", "cancelled"):
         raise HTTPException(status_code=409, detail="该计划已经结束或取消")
@@ -463,6 +472,7 @@ def start_plan(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     state = plan_state(db, plan)
     if state != "ready":
@@ -482,6 +492,7 @@ def end_plan(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     state = plan_state(db, plan)
     if state != "in_progress":

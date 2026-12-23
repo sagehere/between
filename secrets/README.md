@@ -8,10 +8,21 @@
 在 VPS 上可以用 OpenSSL 生成：
 
 ```bash
-mkdir -p secrets
-openssl rand -base64 32 | tr '+/' '-_' > secrets/encryption.key
-openssl rand -base64 32 | tr '+/' '-_' > secrets/backup.key
-chmod 600 secrets/encryption.key secrets/backup.key
+# 仅首次安装。已存在的密钥不可覆盖。以下命令适用于常规 Linux Docker。
+(
+  set -euC
+  umask 077
+  mkdir -p secrets
+  chmod 700 secrets
+  for key in secrets/encryption.key secrets/backup.key; do
+    if [ ! -e "$key" ]; then
+      value=$(openssl rand -base64 32)
+      printf '%s\n' "$value" | tr '+/' '-_' > "$key"
+    fi
+  done
+  sudo chown 10001 secrets/encryption.key secrets/backup.key
+  sudo chmod 400 secrets/encryption.key secrets/backup.key
+)
 ```
 
 `docker compose` 会把这两个文件作为 Compose secrets 挂载到容器的 `/run/secrets/encryption_key` 与 `/run/secrets/backup_key`（只读）。

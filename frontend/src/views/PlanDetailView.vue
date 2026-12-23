@@ -190,8 +190,9 @@ async function act(action: string) {
   try {
     const id = encodeURIComponent(planId.value);
     let data: any;
-    if (action === "agree") data = await post(`/api/plans/${id}/confirmations`, { round: 1 });
-    else if (action === "ready") data = await post(`/api/plans/${id}/confirmations`, { round: 2 });
+    if (action === "agree" || action === "ready") {
+      data = await post(`/api/plans/${id}/confirmations`, { round: action === "agree" ? 1 : 2, version: plan.value.version });
+    }
     else if (action === "withdraw-agree") data = await del(`/api/plans/${id}/confirmations/1`);
     else if (action === "withdraw-ready") data = await del(`/api/plans/${id}/confirmations/2`);
     else if (action === "start") data = await post(`/api/plans/${id}/start`);
@@ -214,6 +215,7 @@ async function act(action: string) {
     }
     if (data.state === "ended") await loadReviews();
   } catch (e: any) {
+    if (e.status === 409) await load();
     toast(errorMessage(e), "error");
   } finally {
     busy.value = "";

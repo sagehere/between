@@ -18,6 +18,7 @@ services:
       APP_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
       APP_BACKUP_KEY_FILE: /run/secrets/backup_key
       APP_COOKIE_SECURE: "${APP_COOKIE_SECURE:-1}"
+      APP_SETUP_TOKEN: "${APP_SETUP_TOKEN:-}"
       APP_TIMEZONE: "${APP_TIMEZONE:-Asia/Shanghai}"
       AI_BASE_URL: "${AI_BASE_URL:-}"
       AI_API_KEY: "${AI_API_KEY:-}"

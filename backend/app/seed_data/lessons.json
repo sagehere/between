@@ -25,7 +25,7 @@
     "safety_note": "同意必须是持续、具体且可随时撤回的；任何压力、哄骗、报复或利用身份差距取得的「答应」都不算同意。",
     "sources": [
       {"title": "NCSF · Got Consent for Kink", "url": "https://ncsfreedom.org/wp-content/uploads/2022/02/Got-Consent-for-Kink-EPP.pdf"},
-      {"title": "Planned Parenthood · Sexual Boundaries: How to Set Them", "url": "https://www.plannedparenthood.org/learn/relationships/sexual-communication/sexual-boundaries"}
+      {"title": "RAINN · Consent 101: Respect, Boundaries, and Building Trust", "url": "https://rainn.org/articles/what-is-consent"}
     ],
     "is_safety": true,
     "safety_reviewed": true
@@ -101,7 +101,7 @@
     "discussion_prompt": "你们在讨论边界时，哪一类话题最容易含糊带过？为什么？",
     "safety_note": "未说清的活动不要默认同意；对健康、药物、怀孕或创伤史等可能影响安全的信息，应如实告知对方到足以做出知情决定的程度。",
     "sources": [
-      {"title": "Planned Parenthood · Sexual Boundaries: How to Set Them", "url": "https://www.plannedparenthood.org/learn/relationships/sexual-communication/sexual-boundaries"},
+      {"title": "RAINN · Consent 101: Respect, Boundaries, and Building Trust", "url": "https://rainn.org/articles/what-is-consent"},
       {"title": "NCSF · Got Consent for Kink", "url": "https://ncsfreedom.org/wp-content/uploads/2022/02/Got-Consent-for-Kink-EPP.pdf"}
     ],
     "is_safety": true,
@@ -202,11 +202,12 @@
     "level": 2,
     "duration_min": 7,
     "summary": "认识活动后可能出现的低落、空虚或易哭，并知道如何陪伴自己与对方。",
-    "content": "有些人在强烈体验结束后的几小时到几天里，会突然感到低落、空虚、疲惫、易怒或想哭，有时被称为 sub drop 或 dom drop。它可能与荷尔蒙变化、紧张后的放松、睡眠不足或情绪消耗有关，并不代表你们做错了什么。\n\n低落时可以做什么：保暖、喝水、吃点东西、抱一会儿、说出现在的感受、减少重大决定。主导方也可能需要被照顾，不要默认「谁主动谁就不难过」。\n\n如果情绪持续、越来越重，或伴随自伤想法，请及时联系信任的人或专业心理/医疗人员。\n\n练习：提前写下各自「低落时的照顾清单」，放进计划准备里。",
+    "content": "有些人在强烈体验结束后的几小时到几天里，会突然感到低落、空虚、疲惫、易怒或想哭，有时被称为 sub drop 或 dom drop。先听听彼此的感受，不急着判断原因。\n\n低落时可以做什么：保暖、喝水、吃点东西、抱一会儿、说出现在的感受、减少重大决定。主导方也可能需要被照顾，不要默认「谁主动谁就不难过」。\n\n如果情绪持续、越来越重，或伴随自伤想法，请及时联系信任的人或专业心理/医疗人员。\n\n练习：提前写下各自「低落时的照顾清单」，放进计划准备里。",
     "discussion_prompt": "你们各自希望情绪低落时被怎样陪伴？独处还是靠近？",
-    "safety_note": "活动后的情绪低落多数会自行缓解，但若持续加重、影响生活或出现自伤念头，请尽快寻求专业帮助。本内容不能替代医疗建议。",
+    "safety_note": "若情绪低落持续加重、影响生活或出现自伤念头，请尽快寻求专业帮助。本内容不能替代医疗建议。",
     "sources": [
-      {"title": "Cleveland Clinic · Subdrop: What It Is, Symptoms & Treatment", "url": "https://my.clevelandclinic.org/health/diseases/24647-subdrop"}
+      {"title": "Healthline · A BDSM Beginner’s Guide to Subspace", "url": "https://www.healthline.com/health/healthy-sex/subspace-bdsm"},
+      {"title": "Scarleteen · Taking Time to Care: Empowered by Aftercare", "url": "https://www.scarleteen.com/read/sex-sexuality/taking-time-care-empowered-aftercare"}
     ],
     "is_safety": true,
     "safety_reviewed": true
@@ -236,7 +237,7 @@
     "discussion_prompt": "在你们的关系中，怎样确保任何时候说「不」都不会被惩罚？",
     "safety_note": "若遭受暴力、威胁或强制，请优先离开危险环境并联系可信赖的人、当地紧急服务或专业支援机构。此类情况不是靠改变玩法就能解决的关系问题。",
     "sources": [
-      {"title": "WHO · Intimate partner violence", "url": "https://www.who.int/news-room/fact-sheets/detail/intimate-partner-violence"}
+      {"title": "WHO · Violence against women", "url": "https://www.who.int/news-room/fact-sheets/detail/violence-against-women"}
     ],
     "is_safety": true,
     "safety_reviewed": true
@@ -357,7 +358,7 @@
     "discussion_prompt": "当「强烈」与「安全」冲突时，你们会优先选择哪一个？",
     "safety_note": "本内容强烈不建议自行尝试颈部压迫、呼吸限制、击打头胸、尖锐物品或出血性玩法；这些行为可能导致严重伤害甚至死亡。任何疼痛异常、胸闷、头晕都应立即停止并就医。",
     "sources": [
-      {"title": "NHS Blackpool · Sexual Choking & Strangulation", "url": "https://www.blackpoolteachinghospitals.nhs.uk/application/files/7217/8342/9757/Sexual_Choking_Strangulation.pdf"},
+      {"title": "Scarleteen · Breathe: Risks, Realities, and Safer Alternatives", "url": "https://www.scarleteen.com/read/sex-sexuality/breathe-risks-realities-safer-choking-breath-play"},
       {"title": "NCSF · Got Consent for Kink", "url": "https://ncsfreedom.org/wp-content/uploads/2022/02/Got-Consent-for-Kink-EPP.pdf"}
     ],
     "is_safety": true,
@@ -442,7 +443,7 @@
     "discussion_prompt": "结束之后，你们各自最想要的第一个动作是什么？",
     "safety_note": "活动后注意保暖与补水；若出现持续麻木、疼痛、头晕、呼吸困难或情绪危机，请及时寻求医疗或专业心理帮助。",
     "sources": [
-      {"title": "Cleveland Clinic · Subdrop: What It Is, Symptoms & Treatment", "url": "https://my.clevelandclinic.org/health/diseases/24647-subdrop"}
+      {"title": "Scarleteen · Taking Time to Care: Empowered by Aftercare", "url": "https://www.scarleteen.com/read/sex-sexuality/taking-time-care-empowered-aftercare"}
     ],
     "is_safety": true,
     "safety_reviewed": true

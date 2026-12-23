@@ -16,13 +16,13 @@
 | --- | --- | --- |
 | ![共同发现](docs/screenshots/04-matches-mobile.png) | ![计划](docs/screenshots/05-plan-detail-mobile.png) | ![时间线](docs/screenshots/07-timeline-desktop.png) |
 
-以上为本地真实 Chrome 浏览器走通双人流程时保存的截图（详见「验证状态」）。
+以上为本地真实 Chromium 内核 浏览器走通双人流程时保存的截图（详见「验证状态」）。
 
 ## 已实现内容
 
 - **两个独立账号 + 一个共同空间**：首位创建者通过一次性的邀请码邀请伴侣；双方各自登录、各自填写偏好、各自写日记、各自复盘。任何一方都不能替另一方确认。
-- **四类内置中文内容（不依赖 AI）**：32 节循序渐进课程（8 个类别，每类 4 节，其中 17 节安全内容单独核对了来源并标注参考链接）、100 张偏好主题卡、100 张创意卡、8 套复盘模板。覆盖入门认知、信任与沟通、角色探索、心理与情绪、氛围与仪式感、用品知识、安全教育、结束关怀。
-- **滑动式偏好问卷**：每次一张主题卡，支持拖动卡片（← → ↑ ↓）或点按作答：感兴趣 / 可以了解 / 暂不考虑 / 明确拒绝；可回看修改，记录自己的偏好变化。
+- **四类内置中文内容（不依赖 AI）**：32 节循序渐进课程（8 个类别，每类 4 节，其中 17 节安全内容标注参考链接，未经独立临床审核）、100 张偏好主题卡、100 张创意卡、8 套复盘模板。覆盖入门认知、信任与沟通、角色探索、心理与情绪、氛围与仪式感、用品知识、安全教育、结束关怀。
+- **滑动式偏好问卷**：每次一张主题卡，右滑感兴趣、上滑可以了解、左滑暂不考虑、下滑跳过，明确拒绝使用独立按钮；可回看修改，记录自己的偏好变化。
 - **分级匹配**：双方都「感兴趣」才推荐创意；双方「可以了解」或一方可以了解、一方感兴趣时，只推荐入门课程和讨论话题；未作答或「暂不考虑」不进入推荐；任一方明确拒绝的主题永不进入共同推荐。共同空间只展示匹配结果，不泄露任何一方的单项选择。
 - **探索计划与双重确认**：每份计划单独选择角色（主导方 / 配合方 / 共同策划，可互换）。第一轮双方各自确认同一版计划后才显示「计划已商定」；开始前双方再次确认才显示「双方当前愿意开始」。角色、活动、时间、边界、清单任一变化都会使旧确认失效并升级版本；任何一方都能随时撤回自己的确认、暂停、恢复或取消。
 - **隐私优先的记录**：个人日记默认仅本人可见；可先预览、再分享整篇或**选中的文字**，快照复制到共同时间线，之后改原文不追改快照，作者可撤回。双人复盘独立填写，逐项选择是否分享；未分享的评分不计入任何平均分、时间线或徽章统计。
@@ -56,7 +56,7 @@ backend/
     backup.py          加密备份与恢复 CLI
     cli.py             密钥生成 CLI
     routes/            auth / content / preferences / plans / records / ai_routes / admin / home
-  tests/               pytest 测试（27 个测试）
+  tests/               pytest 测试（29 个测试）
   requirements.txt / requirements-dev.txt
 frontend/
   e2e/smoke.mjs       真实浏览器端到端冒烟（playwright-core + 本机 Chrome，可选开发工具）
@@ -145,13 +145,30 @@ cd frontend && node e2e/smoke.mjs
 详见 **[docs/部署与维护.md](docs/部署与维护.md)**。最短流程（VPS 上，仓库根目录）：
 
 ```bash
-mkdir -p secrets
-openssl rand -base64 32 | tr '+/' '-_' > secrets/encryption.key
-openssl rand -base64 32 | tr '+/' '-_' > secrets/backup.key
-chmod 600 secrets/encryption.key secrets/backup.key
-cp .env.example .env        # 填写 PROXY_NETWORK（现有代理实际所在网络名）等
+# 仅首次安装。已存在的密钥不可覆盖。以下命令适用于常规 Linux Docker。
+(
+  set -euC
+  umask 077
+  mkdir -p secrets
+  chmod 700 secrets
+  for key in secrets/encryption.key secrets/backup.key; do
+    if [ ! -e "$key" ]; then
+      value=$(openssl rand -base64 32)
+      printf '%s\n' "$value" | tr '+/' '-_' > "$key"
+    fi
+  done
+  sudo chown 10001 secrets/encryption.key secrets/backup.key
+  sudo chmod 400 secrets/encryption.key secrets/backup.key
+)
+if [ ! -e .env ]; then
+  (set -euC; umask 077; token=$(openssl rand -hex 32); sed "s/^APP_SETUP_TOKEN=.*/APP_SETUP_TOKEN=$token/" .env.example > .env)
+fi
+# 从 .env 读取 APP_SETUP_TOKEN，在首次设置页面输入。已有 .env 未设置时用 openssl rand -hex 32 生成后填入。
+# 启动前在 .env 填写 PROXY_NETWORK（现有代理实际所在网络名）
 docker compose build && docker compose up -d
 ```
+
+此版包含本地修改，请从源码构建。远端预构建镜像未核实是否包含这些改动。
 
 随后在现有 HTTPS 反向代理把域名指向 `http://couple-app:8080`，不要发布应用端口。备份、独立密钥管理、恢复演练、升级与故障排查见部署文档。
 
@@ -181,9 +198,9 @@ docker compose up -d --no-build
 
 | 验证层级 | 状态 | 说明 |
 | --- | --- | --- |
-| 本地自动化测试 | ✅ 已执行 | Python 3.12；`pytest` 共 27 项全部通过；使用真实 SQLite、真实 Fernet 加密与真实 HTTP 路由（FastAPI TestClient） |
+| 本地自动化测试 | ✅ 已执行 | Python 3.12；`pytest` 共 29 项全部通过；使用真实 SQLite、真实 Fernet 加密与真实 HTTP 路由（FastAPI TestClient） |
 | 前端类型检查 / 构建 | ✅ 已执行 | `vue-tsc --noEmit` 通过；Vite 生产构建成功 |
-| 本地浏览器交互检查 | ✅ 已执行 | 本地启动应用，用真实 Chrome（无头）+ Playwright Core 走通双账号关键路径；`frontend/e2e/smoke.mjs` 退出码 0，无页面脚本错误；手机 390×844 与桌面 1440×900 截图见 [docs/screenshots](docs/screenshots) |
+| 本地浏览器交互检查 | ✅ 已执行 | 本地启动应用，用 Edge（无头）+ Playwright Core 走通双账号关键路径；`frontend/e2e/smoke.mjs` 退出码 0，无页面脚本错误；手机 390×844 与桌面 1440×900 截图见 [docs/screenshots](docs/screenshots) |
 | 模拟 AI 接口 | ✅ 已执行 | 测试中用 `httpx.MockTransport` 模拟 OpenAI 兼容服务：鉴权头、请求格式、授权范围、撤回、超时/错误、计划草案、候选稿审核 |
 | 真实外部模型服务 | ⚠️ 未执行 | 需要部署者配置服务地址、模型与密钥后，用非私密示例自行验证 |
 | 真实 VPS / Docker 网络 / HTTPS 代理 | ⚠️ 未执行 | 当前交付环境未安装 Docker，也没有可用的真实 VPS 代理；需按部署文档在目标 VPS 验证容器、反向代理网络、域名与恢复演练。本地验证不能替代真实 VPS 验证 |

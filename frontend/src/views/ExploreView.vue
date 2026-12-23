@@ -125,8 +125,8 @@ const currentChoice = computed(() => (currentTopic.value ? prefsMap.value[curren
 const dragDir = computed(() => {
   const dist = Math.hypot(dragX.value, dragY.value);
   if (dist < 30) return "";
-  if (Math.abs(dragX.value) >= Math.abs(dragY.value)) return dragX.value > 0 ? "interested" : "refuse";
-  return dragY.value < 0 ? "curious" : "not_now";
+  if (Math.abs(dragX.value) >= Math.abs(dragY.value)) return dragX.value > 0 ? "interested" : "not_now";
+  return dragY.value < 0 ? "curious" : "skip";
 });
 const dragStyle = computed(() => {
   if (!dragging.value) return {};
@@ -183,6 +183,7 @@ function advanceAfterAnswer(answeredId: string) {
 async function choose(choice: string) {
   const topic = currentTopic.value;
   if (!topic || submittingChoice.value || animDir.value) return;
+  if (choice === "skip") return goTopic(1);
   submittingChoice.value = true;
   animDir.value = choice;
   dragX.value = 0;
@@ -243,9 +244,9 @@ function onKeydown(event: KeyboardEvent) {
   if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
   const map: Record<string, string> = {
     ArrowRight: "interested",
-    ArrowLeft: "refuse",
+    ArrowLeft: "not_now",
     ArrowUp: "curious",
-    ArrowDown: "not_now",
+    ArrowDown: "skip",
   };
   const choice = map[event.key];
   if (choice) {
@@ -531,8 +532,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           <div class="swipe-stage">
             <span class="dir-hint dir-up" :class="{ active: dragDir === 'curious' || animDir === 'curious' }">上滑 · 可以了解</span>
             <span class="dir-hint dir-right" :class="{ active: dragDir === 'interested' || animDir === 'interested' }">右滑 · 感兴趣</span>
-            <span class="dir-hint dir-down" :class="{ active: dragDir === 'not_now' || animDir === 'not_now' }">下滑 · 暂不考虑</span>
-            <span class="dir-hint dir-left" :class="{ active: dragDir === 'refuse' || animDir === 'refuse' }">左滑 · 明确拒绝</span>
+            <span class="dir-hint dir-down" :class="{ active: dragDir === 'skip' }">下滑 · 跳过</span>
+            <span class="dir-hint dir-left" :class="{ active: dragDir === 'not_now' || animDir === 'not_now' }">左滑 · 暂不考虑</span>
 
             <div
               :key="currentTopic.id"
@@ -589,7 +590,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           </div>
           <p class="prefs-note small faint">
             「感兴趣」= 我想试试；「可以了解」= 先学习讨论；「暂不考虑」= 现在不想；「明确拒绝」= 永远不会进入共同推荐。<br class="desktop-br" />
-            同一主题不必等整套问卷完成，只要双方出现匹配，推荐就会立即出现。电脑端可用方向键 ← → ↑ ↓ 作答。
+            同一主题不必等整套问卷完成，只要双方出现匹配，推荐就会立即出现。方向键 ← 暂不考虑、→ 感兴趣、↑ 可以了解、↓ 跳过。明确拒绝请点按按钮。
           </p>
         </div>
       </template>
@@ -857,9 +858,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 .swipe-card.choice-curious { border-color: rgba(188, 179, 240, 0.36); }
 .swipe-card.choice-refuse { border-color: rgba(243, 163, 181, 0.3); }
 .swipe-out-interested { animation: swipe-out-right 0.25s ease-in forwards; }
-.swipe-out-refuse { animation: swipe-out-left 0.25s ease-in forwards; }
+.swipe-out-not_now { animation: swipe-out-left 0.25s ease-in forwards; }
 .swipe-out-curious { animation: swipe-out-up 0.25s ease-in forwards; }
-.swipe-out-not_now { animation: swipe-out-down 0.25s ease-in forwards; }
+.swipe-out-refuse { animation: swipe-out-down 0.25s ease-in forwards; }
 @keyframes swipe-out-right { to { opacity: 0; transform: translate(130%, 0) rotate(12deg); } }
 @keyframes swipe-out-left { to { opacity: 0; transform: translate(-130%, 0) rotate(-12deg); } }
 @keyframes swipe-out-up { to { opacity: 0; transform: translate(0, -85vh) scale(0.92); } }

@@ -18,6 +18,14 @@ const problems = [];
 const consoleNoise = [];
 
 function attach(page, label) {
+  page.on("response", response => {
+    if (response.status() < 400) return;
+    const route = new URL(response.url()).pathname;
+    console.log(label, response.status(), route);
+    if (response.status() === 401 && route === "/api/auth/me") return;
+    if (response.status() === 503 && route.startsWith("/api/ai/")) return;
+    problems.push([label, response.status(), route].join(" "));
+  });
   page.on("pageerror", (err) => problems.push(`[${label}] pageerror: ${err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") {
@@ -61,6 +69,9 @@ try {
   await alice.getByRole("button", { name: /创建我们的私密空间/ }).waitFor();
   await alice.waitForTimeout(700);
   await shot(alice, "01-welcome-mobile.png");
+  if (process.env.APP_SETUP_TOKEN) {
+    await alice.getByPlaceholder("部署时生成的 APP_SETUP_TOKEN").fill(process.env.APP_SETUP_TOKEN);
+  }
   await alice.getByPlaceholder("例如：小月").fill("小月");
   await alice.getByPlaceholder("字母、数字或中文，2–32 位").fill("alice");
   await alice.getByPlaceholder("至少 10 位，包含字母和数字").fill("alicepass123");
@@ -116,6 +127,11 @@ try {
   const progressAfterSwipe = await alice.locator(".prefs-status .gold").innerText();
   console.log("preferences answered (button + swipe):", firstTopic, "/", secondTopic, "progress", progressAfterSwipe);
   if (!progressAfterSwipe.trim().startsWith("2")) throw new Error(`swipe did not save second answer: ${progressAfterSwipe}`);
+
+  const beforeSkip = await alice.locator(".swipe-title").innerText();
+  await alice.keyboard.press("ArrowDown");
+  if (await alice.locator(".swipe-title").innerText() === beforeSkip) throw new Error("skip did not advance");
+  if (await alice.locator(".prefs-status .gold").innerText() !== progressAfterSwipe) throw new Error("skip saved an answer");
 
   // Bob answers t001 via button (he is on the first unanswered card = t001).
   await bob.goto(`${base}/explore?tab=preferences`, { waitUntil: "networkidle" });

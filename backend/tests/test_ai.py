@@ -60,6 +60,7 @@ def test_ai_request_scope_consent_and_withdrawal(env, couple):
     assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 200
     diary = a.post("/api/diary", json={"title": "DIARY_PRIVATE_TITLE", "content": "DIARY_PRIVATE_PART_只给自己\n\nDIARY_SHARED_PART_愿意分享"}).json()
     assert a.post(f"/api/diary/{diary['id']}/share", json={"mode": "excerpt", "text": "DIARY_SHARED_PART_愿意分享"}).status_code == 200
+    assert a.post(f"/api/diary/{diary['id']}/share", json={"mode": "full"}).status_code == 200
     # Alice completes a lesson (personal learning progress).
     first_lesson = a.get("/api/topics").json()["items"][0]["lesson_ids"][0]
     first_lesson_title = a.get(f"/api/lessons/{first_lesson}").json()["title"]
@@ -149,6 +150,9 @@ def test_ai_request_scope_consent_and_withdrawal(env, couple):
     assert "已完成" not in _messages_text(calls[-1])
 
     # 7) Withdrawing any category removes it from the very next request (no cached old summary).
+    _set_consent(a, "plans", False)
+    assert "shared_reviews" in _chat(a).json()["used_categories"]
+    assert "PLAN_TITLE_SHARED" not in _messages_text(calls[-1])
     _set_consent(a, "shared_reviews", False)
     r = _chat(a)
     assert "shared_reviews" not in r.json()["used_categories"]

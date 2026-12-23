@@ -5,6 +5,19 @@ import json
 from support import ALICE_PASSWORD, BOB_PASSWORD, Env, setup_couple
 
 
+def test_private_setup(env):
+    env.settings.cookie_secure = True
+    client = env.client()
+    data = dict(username="owner", display_name="主人", password=ALICE_PASSWORD)
+    assert client.get("/api/auth/status").json()["requires_setup_token"]
+    assert client.post("/api/auth/setup", json=data).status_code == 503
+    env.settings.setup_token = "x" * 64
+    assert client.post("/api/auth/setup", json=data).status_code == 403
+    data["setup_token"] = env.settings.setup_token
+    assert client.post("/api/auth/setup", json=data).status_code == 200
+    assert client.post("/api/auth/setup", json=data).status_code == 409
+
+
 def test_builtin_content_counts_and_quality(env, couple):
     a = couple["a"]
     lessons = a.get("/api/lessons").json()
@@ -65,7 +78,7 @@ def test_builtin_content_counts_and_quality(env, couple):
 def test_setup_join_login_logout_and_permissions(env):
     c = env.client()
     status = c.get("/api/auth/status").json()
-    assert status == {"initialized": False, "space_full": False, "member_count": 0}
+    assert status == {"initialized": False, "space_full": False, "member_count": 0, "requires_setup_token": False}
     assert c.get("/api/auth/me").status_code == 401
     assert c.get("/api/lessons").status_code == 401
     assert c.post("/api/auth/join", json={"username": "bob", "password": BOB_PASSWORD, "display_name": "阿川", "invite_code": "NOPE"}).status_code == 400

@@ -44,7 +44,7 @@ AI_CATEGORIES: list[dict[str, str]] = [
         "key": "shared_diary",
         "label": "已分享的日记片段",
         "scope": "joint",
-        "description": "主动复制到共同时间线的日记文字；私人日记原文永不包含。",
+        "description": "仅发送主动分享的摘选文字（每条最多 120 字）。整篇分享只统计篇数。",
     },
     {
         "key": "milestones",
@@ -175,7 +175,7 @@ def _context_interests(db: sqlite3.Connection, cipher: Cipher, space_id: int) ->
 
 def _context_plans(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str | None:
     members = members_of(db, space_id)
-    names = {m["id"]: m["display_name"] for m in members}
+    names = {m["id"]: f"成员{i}" for i, m in enumerate(members, 1)}
     plans = db.execute(
         "SELECT * FROM plans WHERE space_id = ? ORDER BY COALESCE(updated_at, created_at) DESC LIMIT 8",
         (space_id,),
@@ -200,7 +200,7 @@ def _context_plans(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str
 
 def _context_shared_reviews(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str | None:
     members = members_of(db, space_id)
-    names = {m["id"]: m["display_name"] for m in members}
+    names = {m["id"]: f"成员{i}" for i, m in enumerate(members, 1)}
     plans = db.execute(
         "SELECT * FROM plans WHERE space_id = ? AND lifecycle = 'ended' ORDER BY ended_at DESC LIMIT 6",
         (space_id,),
@@ -208,10 +208,9 @@ def _context_shared_reviews(db: sqlite3.Connection, cipher: Cipher, space_id: in
     lines: list[str] = ["【已明确分享的复盘内容（未分享字段绝不在内）】"]
     found = False
     for plan in plans:
-        title = cipher.decrypt_text(plan["title_enc"])
         plan_lines = []
         for review in db.execute(
-            "SELECT r.*, u.display_name FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.plan_id = ? AND r.status = 'submitted'",
+            "SELECT r.* FROM reviews r WHERE r.plan_id = ? AND r.status = 'submitted'",
             (plan["id"],),
         ).fetchall():
             template = db.execute(
@@ -229,9 +228,9 @@ def _context_shared_reviews(db: sqlite3.Connection, cipher: Cipher, space_id: in
                 shared_values.append(f"{labels.get(val['field_key'], val['field_key'])}={value}")
             if shared_values:
                 found = True
-                plan_lines.append(f"  {review['display_name']} 主动分享：{'；'.join(shared_values)}")
+                plan_lines.append(f"  {names[review['user_id']]} 主动分享：{'；'.join(shared_values)}")
         if plan_lines:
-            lines.append(f"- 《{title}》")
+            lines.append("- 共同复盘")
             lines.extend(plan_lines)
     return "\n".join(lines) if found else "目前没有双方可用的已分享复盘内容。"
 
@@ -239,7 +238,7 @@ def _context_shared_reviews(db: sqlite3.Connection, cipher: Cipher, space_id: in
 def _context_shared_diary(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str | None:
     snaps = db.execute(
         """
-        SELECT s.*, u.display_name FROM shared_snapshots s JOIN users u ON u.id = s.author_id
+        SELECT s.kind, s.text_enc FROM shared_snapshots s
         WHERE s.space_id = ? AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 10
         """,
         (space_id,),
@@ -248,8 +247,9 @@ def _context_shared_diary(db: sqlite3.Connection, cipher: Cipher, space_id: int)
         return "目前没有已分享到共同时间线的日记片段。"
     lines = ["【主动分享到共同时间线的日记片段（不是日记原文全文库）】"]
     for snap in snaps:
-        label = "整篇" if snap["kind"] == "diary_full" else "片段"
-        lines.append(f"- {snap['display_name']} 分享的{label}（{snap['created_at']}）：{cipher.decrypt_text(snap['text_enc'])[:800]}")
+        if snap["kind"] == "diary_excerpt":
+            lines.append("- " + cipher.decrypt_text(snap["text_enc"])[:120])
+    lines.append(f"整篇分享数：{sum(s['kind'] == 'diary_full' for s in snaps)}")
     return "\n".join(lines)
 
 

@@ -108,7 +108,8 @@ def create_plan(client: TestClient, alice_id: int, bob_id: int, **overrides) -> 
 
 
 def confirm(client: TestClient, plan_id: str, round_no: int) -> dict:
-    r = client.post(f"/api/plans/{plan_id}/confirmations", json={"round": round_no})
+    version = client.get(f"/api/plans/{plan_id}").json()["version"]
+    r = client.post(f"/api/plans/{plan_id}/confirmations", json={"round": round_no, "version": version})
     assert r.status_code == 200, r.text
     return r.json()
 

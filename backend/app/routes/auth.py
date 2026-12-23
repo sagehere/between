@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import re
 import sqlite3
 from datetime import timedelta
@@ -31,6 +32,7 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-\u4e00-\u9fff]{2,32}$")
 
 
 class SetupBody(BaseModel):
+    setup_token: str = ""
     username: str
     password: str
     display_name: str
@@ -123,7 +125,7 @@ def _set_session(
 
 
 @router.get("/status")
-def setup_status(db: sqlite3.Connection = Depends(get_db)) -> dict:
+def setup_status(db: sqlite3.Connection = Depends(get_db), settings: Settings = Depends(get_settings)) -> dict:
     user_count = db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
     space = db.execute("SELECT * FROM spaces ORDER BY id LIMIT 1").fetchone()
     member_count = 0
@@ -131,6 +133,7 @@ def setup_status(db: sqlite3.Connection = Depends(get_db)) -> dict:
         member_count = db.execute("SELECT COUNT(*) AS n FROM users WHERE space_id = ?", (space["id"],)).fetchone()["n"]
     return {
         "initialized": user_count > 0,
+        "requires_setup_token": not user_count and bool(settings.setup_token or settings.cookie_secure),
         "space_full": bool(space is not None and member_count >= 2),
         "member_count": member_count,
     }
@@ -139,9 +142,14 @@ def setup_status(db: sqlite3.Connection = Depends(get_db)) -> dict:
 @router.post("/setup")
 def setup(body: SetupBody, request: Request, response: Response, db: sqlite3.Connection = Depends(get_db)) -> dict:
     settings: Settings = request.app.state.settings
+    db.execute("BEGIN IMMEDIATE")
     existing = db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
     if existing > 0:
         raise HTTPException(status_code=409, detail="网站已完成初始化，请直接登录或使用邀请码加入")
+    if settings.cookie_secure and len(settings.setup_token) < 32:
+        raise HTTPException(status_code=503, detail="请先在服务器配置至少 32 位随机初始化口令 APP_SETUP_TOKEN")
+    if settings.setup_token and not hmac.compare_digest(body.setup_token.encode(), settings.setup_token.encode()):
+        raise HTTPException(status_code=403, detail="初始化口令不正确")
     username = _clean_username(body.username)
     display_name = _clean_display_name(body.display_name)
     _password_or_422(body.password)
@@ -170,6 +178,7 @@ def setup(body: SetupBody, request: Request, response: Response, db: sqlite3.Con
 def join(body: JoinBody, request: Request, response: Response, db: sqlite3.Connection = Depends(get_db)) -> dict:
     settings: Settings = request.app.state.settings
     code = (body.invite_code or "").strip().upper()
+    db.execute("BEGIN IMMEDIATE")
     space = db.execute("SELECT * FROM spaces WHERE UPPER(invite_code) = ?", (code,)).fetchone() if code else None
     if space is None:
         raise HTTPException(status_code=400, detail="邀请码不正确")

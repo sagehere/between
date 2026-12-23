@@ -38,6 +38,7 @@ class Settings:
     encryption_key: str
     static_dir: Path
     backup_key: str = ""
+    setup_token: str = field(default="", repr=False)
     cookie_name: str = "between_session"
     cookie_secure: bool = False
     session_days: int = 14
@@ -102,6 +103,7 @@ def load_settings() -> Settings:
         encryption_key=encryption_key,
         static_dir=static_dir,
         backup_key=backup_key,
+        setup_token=os.environ.get("APP_SETUP_TOKEN", "").strip(),
         cookie_secure=_bool_env("APP_COOKIE_SECURE", False),
         session_days=_int_env("APP_SESSION_DAYS", 14),
         timezone=os.environ.get("APP_TIMEZONE", "Asia/Shanghai"),
