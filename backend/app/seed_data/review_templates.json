@@ -1,0 +1,105 @@
+[
+  {
+    "id": "R01",
+    "name": "初次探索复盘",
+    "description": "适合第一次尝试某个新玩法后的温和回顾，关注身体感受、信任与下一步节奏。",
+    "items": [
+      {"key": "comfort", "label": "舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 非常舒服"},
+      {"key": "satisfaction", "label": "满意度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "will_again", "label": "再次尝试的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 很愿意再来"},
+      {"key": "favorite", "label": "最想记住的一刻", "type": "text", "hint": "一个眼神、一句话，或身体上的感觉都可以。"},
+      {"key": "adjust", "label": "下次想调整的地方", "type": "text", "hint": "多一点什么、少一点什么，或者希望怎样开始。"}
+    ]
+  },
+  {
+    "id": "R02",
+    "name": "轻量夜晚速记",
+    "description": "只需一分钟的快速记录，适合不想写太多字的夜晚。",
+    "items": [
+      {"key": "comfort", "label": "舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 非常舒服"},
+      {"key": "satisfaction", "label": "满意度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "will_again", "label": "再次尝试的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 很愿意再来"},
+      {"key": "one_word", "label": "用一个词形容今晚", "type": "text", "hint": "想到什么就写什么。"}
+    ]
+  },
+  {
+    "id": "R03",
+    "name": "深度对话复盘",
+    "description": "为一次重要谈话或深入探索准备，帮助你们回看信任与被理解的感觉。",
+    "items": [
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "comfort", "label": "舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 非常舒服"},
+      {"key": "satisfaction", "label": "满意度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "will_again", "label": "再次尝试的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 很愿意再来"},
+      {"key": "understood", "label": "哪句话让你感到被理解", "type": "text", "hint": "可以引用对方的话。"},
+      {"key": "unsaid", "label": "还有什么没来得及说", "type": "text", "hint": "写给自己，或选择分享给对方。"}
+    ]
+  },
+  {
+    "id": "R04",
+    "name": "角色扮演复盘",
+    "description": "适合尝试主导、配合或情境扮演后的回顾，重点是角色中的感受与出戏后的连接。",
+    "items": [
+      {"key": "comfort", "label": "舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 非常舒服"},
+      {"key": "satisfaction", "label": "满意度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "will_again", "label": "再次尝试的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 很愿意再来"},
+      {"key": "role_feeling", "label": "角色带给你的感受", "type": "text", "hint": "喜欢、别扭、惊喜或意外，都可以写下来。"},
+      {"key": "after_curtain", "label": "出戏后想对彼此说什么", "type": "text", "hint": "回到日常的自己，此刻最想表达什么？"}
+    ]
+  },
+  {
+    "id": "R05",
+    "name": "感官体验复盘",
+    "description": "适合灯光、触觉、温度、音乐等感官探索后的回顾。",
+    "items": [
+      {"key": "comfort", "label": "舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 非常舒服"},
+      {"key": "satisfaction", "label": "满意度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "will_again", "label": "再次尝试的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 很愿意再来"},
+      {"key": "sensory_memory", "label": "最鲜明的感官记忆", "type": "text", "hint": "气味、温度、触感或声音。"},
+      {"key": "next_tweak", "label": "下次想多一点 / 少一点什么", "type": "text", "hint": "越具体越好。"}
+    ]
+  },
+  {
+    "id": "R06",
+    "name": "阶段回顾",
+    "description": "每隔一段时间使用，回顾变化、共同发现与下一阶段的期待。",
+    "items": [
+      {"key": "comfort", "label": "整体舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 非常舒服"},
+      {"key": "satisfaction", "label": "整体满意度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "will_again", "label": "下一阶段继续探索的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 很愿意继续"},
+      {"key": "discovery", "label": "这个阶段最重要的发现", "type": "text", "hint": "关于自己、关于对方、关于你们的关系。"},
+      {"key": "next_stage", "label": "下一阶段想一起尝试什么", "type": "text", "hint": "可以只是一个想了解的主题。"}
+    ]
+  },
+  {
+    "id": "R07",
+    "name": "修复与学习复盘",
+    "description": "当体验中出现越界、不适或误解后使用，先照顾感受，再一起调整约定。",
+    "items": [
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "comfort", "label": "目前的舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 已经放松"},
+      {"key": "satisfaction", "label": "对这次修复过程的满意程度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "will_again", "label": "未来再次尝试的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 愿意再试"},
+      {"key": "unease", "label": "哪里让你感到不安", "type": "text", "hint": "只写你愿意写的部分。"},
+      {"key": "next_agreement", "label": "下次需要怎样的约定", "type": "text", "hint": "例如新的暂停信号或避开的事项。"}
+    ]
+  },
+  {
+    "id": "R08",
+    "name": "共同策划复盘",
+    "description": "适合两人共同策划、共同完成的探索，回顾分工与协作的感受。",
+    "items": [
+      {"key": "comfort", "label": "舒适度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不舒服 · 5 非常舒服"},
+      {"key": "satisfaction", "label": "满意度", "type": "scale", "min": 1, "max": 5, "hint": "1 很不满意 · 5 非常满意"},
+      {"key": "trust", "label": "信任感", "type": "scale", "min": 1, "max": 5, "hint": "1 感到不安 · 5 非常安心"},
+      {"key": "will_again", "label": "再次尝试的意愿", "type": "scale", "min": 1, "max": 5, "hint": "1 暂时不想 · 5 很愿意再来"},
+      {"key": "best_part", "label": "分工中最舒服的地方", "type": "text", "hint": "对方做的哪件事让你觉得轻松？"},
+      {"key": "next_role", "label": "下次想怎样调整分工", "type": "text", "hint": "延续、互换或换一种共同策划方式。"}
+    ]
+  }
+]

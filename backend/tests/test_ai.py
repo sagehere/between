@@ -1,0 +1,405 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+
+from support import (
+    ALICE_PASSWORD,
+    Env,
+    ai_text_response,
+    create_plan,
+    ended_plan,
+    make_ai_env,
+    ready_plan,
+    setup_couple,
+    submit_review,
+)
+
+
+def _chat(client, message="我们下一步可以做什么？"):
+    return client.post("/api/ai/chat", json={"message": message})
+
+
+def _messages_text(call) -> str:
+    return "\n".join(m["content"] for m in call["body"]["messages"])
+
+
+def _set_consent(client, category, allowed=True):
+    r = client.put(f"/api/ai/consents/{category}", json={"allowed": allowed})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_ai_request_scope_consent_and_withdrawal(env, couple):
+    # Rebuild a mock-AI environment with the same couple scenario in a dedicated app.
+    def handler(request: httpx.Request) -> httpx.Response:
+        return ai_text_response("MOCK_REPLY：先一起了解，再慢慢决定。")
+
+    ai_env, calls = make_ai_env(handler)
+    c = setup_couple(ai_env)
+    a, b = c["a"], c["b"]
+    alice, bob = c["alice"], c["bob"]
+    # Shared data of various kinds, with clearly distinguishable secrets.
+    a.put("/api/preferences/t001", json={"choice": "interested"})
+    b.put("/api/preferences/t001", json={"choice": "interested"})
+    plan = ended_plan(a, b, alice["id"], bob["id"], title="PLAN_TITLE_SHARED_周六夜", description="PLAN_DESC_SHARED_温柔探索")
+    pid = plan["id"]
+    items = next(t["items"] for t in a.get("/api/review-templates").json()["items"] if t["id"] == "R01")
+    alice_values = {
+        "comfort": 5, "satisfaction": 4, "trust": 4, "will_again": 5,
+        "favorite": "REVIEW_ALICE_SHARED_感受很好",
+        "adjust": "REVIEW_ALICE_PRIVATE_不想说",
+    }
+    fields = [
+        {"key": item["key"], "value": alice_values.get(item["key"], "" if item["type"] == "text" else 3),
+         "shared": item["key"] == "favorite"}
+        for item in items
+    ]
+    assert a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": fields}).status_code == 200
+    assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 200
+    diary = a.post("/api/diary", json={"title": "DIARY_PRIVATE_TITLE", "content": "DIARY_PRIVATE_PART_只给自己\n\nDIARY_SHARED_PART_愿意分享"}).json()
+    assert a.post(f"/api/diary/{diary['id']}/share", json={"mode": "excerpt", "text": "DIARY_SHARED_PART_愿意分享"}).status_code == 200
+    # Alice completes a lesson (personal learning progress).
+    first_lesson = a.get("/api/topics").json()["items"][0]["lesson_ids"][0]
+    first_lesson_title = a.get(f"/api/lessons/{first_lesson}").json()["title"]
+    assert a.put(f"/api/lessons/{first_lesson}/progress", json={"status": "completed"}).status_code == 200
+
+    status = a.get("/api/ai/status").json()
+    assert status["configured"] is True and status["model"] == "mock-model"
+    # All categories are off by default.
+    overview = a.get("/api/ai/consents").json()
+    assert all(not cat["allowed"] and not cat["usable"] for cat in overview["categories"])
+
+    # 1) No consent: a request may only contain the question + public library overview.
+    r = _chat(a)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["reply"].startswith("MOCK_REPLY") and body["used_categories"] == []
+    call = calls[-1]
+    assert call["url"] == "https://mock-llm.example/v1/chat/completions"
+    assert call["body"]["model"] == "mock-model"
+    assert call["headers"]["authorization"] == "Bearer test-api-key"
+    text = _messages_text(call)
+    for secret in (
+        "DIARY_PRIVATE_PART", "DIARY_SHARED_PART", "REVIEW_ALICE_SHARED", "REVIEW_ALICE_PRIVATE",
+        "PLAN_TITLE_SHARED", "PLAN_DESC_SHARED", "一起认识 BDSM",
+    ):
+        assert secret not in text, f"unexpected data without consent: {secret}"
+    assert "我们下一步可以做什么？" in text
+    # The provider receives exactly the current question, never the whole page or drafts.
+    user_messages = [m for m in call["body"]["messages"] if m["role"] == "user"]
+    assert len(user_messages) == 1 and user_messages[0]["content"] == "我们下一步可以做什么？"
+
+    # 2) Joint categories need BOTH people to opt in.
+    _set_consent(a, "common_interests", True)
+    r = _chat(a)
+    assert "common_interests" not in r.json()["used_categories"]
+    assert "一起认识 BDSM" not in _messages_text(calls[-1])
+    _set_consent(b, "common_interests", True)
+    r = _chat(a)
+    assert "common_interests" in r.json()["used_categories"]
+    text = _messages_text(calls[-1])
+    assert "一起认识 BDSM" in text
+    assert "PLAN_TITLE_SHARED" not in text  # different category, not yet allowed
+    # Partner's view exposes only consent flags, not content.
+    b_overview = {cat["key"]: cat for cat in b.get("/api/ai/consents").json()["categories"]}
+    assert b_overview["common_interests"]["allowed"] is True and b_overview["shared_reviews"]["allowed"] is False
+
+    # 3) Plans and shared reviews require both.
+    _set_consent(a, "plans", True)
+    _set_consent(b, "plans", True)
+    r = _chat(a)
+    text = _messages_text(calls[-1])
+    assert "plans" in r.json()["used_categories"] and "PLAN_TITLE_SHARED_周六夜" in text
+    _set_consent(a, "shared_reviews", True)
+    assert "shared_reviews" not in _chat(a).json()["used_categories"]
+    _set_consent(b, "shared_reviews", True)
+    r = _chat(a)
+    text = _messages_text(calls[-1])
+    assert "shared_reviews" in r.json()["used_categories"]
+    assert "REVIEW_ALICE_SHARED_感受很好" in text
+    assert "REVIEW_ALICE_PRIVATE_不想说" not in text
+    # The unshared numeric ratings must not appear in the generated context either.
+    assert "REVIEW_ALICE_PRIVATE" not in text
+
+    # 4) Shared diary snapshots require both; only the excerpt, never private paragraphs.
+    _set_consent(a, "shared_diary", True)
+    assert "shared_diary" not in _chat(a).json()["used_categories"]
+    _set_consent(b, "shared_diary", True)
+    r = _chat(a)
+    text = _messages_text(calls[-1])
+    assert "shared_diary" in r.json()["used_categories"]
+    assert "DIARY_SHARED_PART_愿意分享" in text
+    assert "DIARY_PRIVATE_PART" not in text and "DIARY_PRIVATE_TITLE" not in text
+
+    # 5) Milestones require both.
+    _set_consent(a, "milestones", True)
+    _set_consent(b, "milestones", True)
+    r = _chat(a)
+    assert "milestones" in r.json()["used_categories"] and "初次同行" in _messages_text(calls[-1])
+
+    # 6) Learning progress is personal: only Alice's consent is needed, and Bob's request does not get it.
+    _set_consent(a, "learning_progress", True)
+    r = _chat(a)
+    assert "learning_progress" in r.json()["used_categories"]
+    assert first_lesson_title in _messages_text(calls[-1])
+    r_b = _chat(b)
+    assert "learning_progress" not in r_b.json()["used_categories"]
+    assert "已完成" not in _messages_text(calls[-1])
+
+    # 7) Withdrawing any category removes it from the very next request (no cached old summary).
+    _set_consent(a, "shared_reviews", False)
+    r = _chat(a)
+    assert "shared_reviews" not in r.json()["used_categories"]
+    text = _messages_text(calls[-1])
+    assert "REVIEW_ALICE_SHARED_感受很好" not in text and "REVIEW_ALICE_PRIVATE" not in text
+    # Bob still allowed reviews, but Alice's withdrawal is enough to block the joint category.
+    _set_consent(b, "shared_diary", False)
+    r = _chat(a)
+    assert "shared_diary" not in r.json()["used_categories"]
+    assert "DIARY_SHARED_PART" not in _messages_text(calls[-1])
+    _set_consent(a, "common_interests", False)
+    r = _chat(a)
+    assert "common_interests" not in r.json()["used_categories"]
+    assert "一起认识 BDSM" not in _messages_text(calls[-1])
+    _set_consent(b, "milestones", False)
+    r = _chat(a)
+    assert "milestones" not in r.json()["used_categories"]
+    assert "初次同行" not in _messages_text(calls[-1])
+
+    # Usage logs store only metadata, never prompt/response bodies.
+    db = ai_env.raw_db()
+    logs = db.execute("SELECT * FROM ai_usage_logs").fetchall()
+    assert len(logs) == len(calls)
+    for log in logs:
+        assert log["status"] == "ok"
+        row_text = json.dumps(dict(log), ensure_ascii=False)
+        for secret in ("DIARY_PRIVATE_PART", "REVIEW_ALICE_PRIVATE", "PLAN_TITLE_SHARED", "PSST"):
+            assert secret not in row_text
+    db.close()
+    # The original env fixture is separate; nothing here leaked into it.
+    assert env is not ai_env
+
+
+def test_ai_unavailable_and_timeout_never_break_core_features(env, couple):
+    a, b = couple["a"], couple["b"]
+    status = a.get("/api/ai/status").json()
+    assert status["configured"] is False
+    r = _chat(a)
+    assert r.status_code == 503
+    assert "AI" in r.json()["detail"]
+    r = a.post("/api/ai/recommend", json={"note": ""})
+    assert r.status_code == 503
+    # Core features remain fully usable without any AI configuration.
+    assert a.get("/api/home").status_code == 200
+    assert len(a.get("/api/lessons").json()["items"]) == 32
+    assert len(a.get("/api/creatives").json()["items"]) == 100
+    assert a.get("/api/matches").status_code == 200
+    plan = create_plan(a, couple["alice"]["id"], couple["bob"]["id"])
+    assert ready_plan(a, b, plan["id"])["state"] == "ready"
+    assert a.get("/api/timeline").status_code == 200
+    # Candidate generation is also cleanly unavailable.
+    r = a.post("/api/admin/candidates/generate", json={"kind": "lesson", "instructions": "", "count": 2})
+    assert r.status_code == 503
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("mock timeout", request=request)
+
+    t_env, t_calls = make_ai_env(timeout_handler)
+    tc = setup_couple(t_env)
+    r = _chat(tc["a"])
+    assert r.status_code == 504
+    assert "超时" in r.json()["detail"]
+    # After an AI timeout the rest of the app keeps working.
+    assert tc["a"].get("/api/home").status_code == 200
+    assert tc["a"].get("/api/lessons").status_code == 200
+    db = t_env.raw_db()
+    log = db.execute("SELECT * FROM ai_usage_logs ORDER BY id DESC LIMIT 1").fetchone()
+    assert log["status"] == "error" and log["kind"] == "chat"
+    db.close()
+
+    # An upstream HTTP error is reported as a clean 503, not a server crash.
+    err_env, _ = make_ai_env(lambda request: httpx.Response(500, json={"error": "upstream down"}))
+    ec = setup_couple(err_env)
+    r = _chat(ec["a"])
+    assert r.status_code == 503 and "AI" in r.json()["detail"]
+    # An invalid response body is reported as 502.
+    bad_env, _ = make_ai_env(lambda request: httpx.Response(200, json={"unexpected": True}))
+    bc = setup_couple(bad_env)
+    r = _chat(bc["a"])
+    assert r.status_code == 502
+
+
+def test_plan_draft_is_only_a_draft_and_filters_invalid_activities():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        text = "\n".join(m["content"] for m in payload["messages"])
+        if "计划草案助手" in text:
+            draft = {
+                "title": "月光下的轻触",
+                "description": "先喝茶聊天，再尝试低强度感官游戏。",
+                "boundaries": ["红灯立即停止", "不触碰颈部", "不进行任何呼吸限制"],
+                "checklist": ["温水", "毛毯", "确认安全词"],
+                "activities": [{"creative_id": "c001"}, {"creative_id": "c999-fake"}, {"creative_id": "c041"}],
+                "note": "只是一份建议，请一起商量。",
+            }
+            return ai_text_response(json.dumps(draft, ensure_ascii=False))
+        return ai_text_response("默认回复")
+
+    env, calls = make_ai_env(handler)
+    c = setup_couple(env)
+    a, b = c["a"], c["b"]
+    # Private diary must not be included in the plan draft request (no consent enabled).
+    a.post("/api/diary", json={"title": "PRIVATE_DRAFT_TITLE", "content": "PRIVATE_DRAFT_SECRET"})
+    r = a.post("/api/ai/plan-draft", json={"topic_id": "t001", "wishes": "想轻松一点"})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["ai_generated"] is True
+    draft = data["draft"]
+    assert draft["title"] == "月光下的轻触"
+    assert draft["boundaries"] == ["红灯立即停止", "不触碰颈部", "不进行任何呼吸限制"]
+    assert [act["creative_id"] for act in draft["activities"]] == ["c001", "c041"]
+    assert all(act["title"] for act in draft["activities"])
+    assert "草案" in data["disclaimer"] and "双方分别确认" in data["disclaimer"]
+    assert data["used_categories"] == []
+    text = _messages_text(calls[-1])
+    assert "PRIVATE_DRAFT_SECRET" not in text
+    assert "一起认识 BDSM" in text  # topic chosen explicitly by the user is public library data
+    # Merely generating a draft creates no plan and confirms nothing.
+    assert a.get("/api/plans").json()["items"] == []
+    assert b.get("/api/plans").json()["items"] == []
+    assert a.get(f"/api/plans/whatever").status_code == 404
+
+
+def test_ai_candidates_require_manual_approval_and_safety_source_verification():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        text = "\n".join(m["content"] for m in payload["messages"])
+        if "候选稿" in text:
+            candidates = [
+                {
+                    "title": "AI 候选：安全地表达拒绝",
+                    "category": "信任与沟通",
+                    "summary": "练习温和而清楚地拒绝。",
+                    "content": "这是一段 AI 生成的候选课程正文。" * 10,
+                    "discussion_prompt": "你最想练习拒绝哪一件小事？",
+                    "safety_note": "永远尊重对方的停止信号。",
+                    "is_safety": True,
+                    "level": 1,
+                    "duration_min": 6,
+                    "sources": [{"title": "AI 编造的来源", "url": "https://fake.example/x"}],
+                },
+                {
+                    "title": "AI 候选：一起整理歌单",
+                    "category": "氛围与仪式感",
+                    "summary": "用音乐营造氛围。",
+                    "content": "这是一段非安全类的 AI 候选正文。" * 10,
+                    "discussion_prompt": "你们想放哪三首歌？",
+                    "safety_note": "",
+                    "is_safety": False,
+                    "level": 1,
+                    "duration_min": 4,
+                    "sources": [],
+                },
+            ]
+            return ai_text_response("```json\n" + json.dumps(candidates, ensure_ascii=False) + "\n```")
+        return ai_text_response("默认回复")
+
+    env, calls = make_ai_env(handler)
+    c = setup_couple(env)
+    a, b = c["a"], c["b"]
+    admin_id = c["alice"]["id"]
+    # Add private data to make sure candidate generation never includes it.
+    a.post("/api/diary", json={"title": "CANDIDATE_PRIVATE", "content": "CANDIDATE_SECRET_不要发送"})
+    before = a.get("/api/lessons").json()["items"]
+    assert len(before) == 32
+    # Only admins may manage content.
+    assert b.post("/api/admin/candidates/generate", json={"kind": "lesson", "instructions": "写两节", "count": 2}).status_code == 403
+    assert b.get("/api/admin/candidates").status_code == 403
+    r = a.post("/api/admin/candidates/generate", json={"kind": "lesson", "instructions": "写两节安全与氛围课程", "count": 2})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert len(data["ids"]) == 2 and all(item["status"] == "pending" for item in data["items"])
+    # Candidates are not part of the official library yet.
+    assert len(a.get("/api/lessons").json()["items"]) == 32
+    assert all("AI 候选" not in lesson["title"] for lesson in a.get("/api/lessons").json()["items"])
+    # The provider request contains only the admin instruction and public titles, never private data.
+    request_text = _messages_text(calls[-1])
+    assert "CANDIDATE_SECRET_不要发送" not in request_text and "CANDIDATE_PRIVATE" not in request_text
+    assert "写两节安全与氛围课程" in request_text
+
+    first_id, second_id = data["ids"]
+    pending = a.get("/api/admin/candidates?status=pending").json()["items"]
+    assert len(pending) == 2
+    first = next(item for item in pending if item["id"] == first_id)
+    # AI-supplied citations are deliberately discarded.
+    assert first["payload"]["sources"] == []
+    assert first["payload"]["safety_reviewed"] is False
+
+    # Admin edits the candidate before approval.
+    edited_payload = dict(first["payload"])
+    edited_payload["title"] = "经管理者改写：安全地表达拒绝"
+    r = a.put(f"/api/admin/candidates/{first_id}", json={"payload": edited_payload})
+    assert r.status_code == 200 and r.json()["payload"]["title"] == "经管理者改写：安全地表达拒绝"
+    # Safety lesson cannot be approved without manual source verification + sources.
+    r = a.put("/api/admin/candidates/999999", json={"payload": {}})
+    assert r.status_code == 404
+    r = a.post(f"/api/admin/candidates/{first_id}/approve", json={"payload": {**edited_payload, "safety_reviewed": False}})
+    assert r.status_code == 422 and "来源" in r.json()["detail"]
+    r = a.post(
+        f"/api/admin/candidates/{first_id}/approve",
+        json={"payload": {**edited_payload, "is_safety": True, "safety_reviewed": True, "sources": []}},
+    )
+    assert r.status_code == 422
+    # With verified sources it can be approved and then appears in the public library.
+    verified = {
+        **edited_payload,
+        "is_safety": True,
+        "safety_reviewed": True,
+        "sources": [{"title": "CDC · Sexually Transmitted Infections", "url": "https://www.cdc.gov/sti/"}],
+    }
+    r = a.post(f"/api/admin/candidates/{first_id}/approve", json={"payload": verified, "note": "已人工核对来源"})
+    assert r.status_code == 200, r.text
+    approved = r.json()["item"]
+    assert approved["title"] == "经管理者改写：安全地表达拒绝"
+    assert approved["ai_assisted"] is True and approved["is_builtin"] is False
+    assert approved["is_safety"] is True and approved["safety_reviewed"] is True
+    assert approved["reviewed_by"] == "小月"
+    assert approved["sources"][0]["url"] == "https://www.cdc.gov/sti/"
+    assert approved["is_published"] is True
+    public = a.get("/api/lessons").json()["items"]
+    assert len(public) == 33
+    ai_lesson = next(item for item in public if item["id"] == approved["id"])
+    assert ai_lesson["ai_assisted"] is True  # AI-assisted content is clearly labelled in the library
+    # Re-approval and editing after review are refused.
+    assert a.post(f"/api/admin/candidates/{first_id}/approve", json={}).status_code == 409
+    assert a.put(f"/api/admin/candidates/{first_id}", json={"payload": {"title": "x"}}).status_code == 409
+    # Reject the second candidate: still not in the official library.
+    r = a.post(f"/api/admin/candidates/{second_id}/reject", json={"note": "暂不收录"})
+    assert r.status_code == 200 and r.json()["candidate"]["status"] == "rejected"
+    assert len(a.get("/api/lessons").json()["items"]) == 33
+    assert a.post(f"/api/admin/candidates/{second_id}/approve", json={}).status_code == 409
+    # Admin can still explicitly create safety content only when reviewed with sources.
+    bad = a.post(
+        "/api/admin/content/lessons",
+        json={"title": "未核验安全课", "category": "安全教育", "content": "内容", "is_safety": True, "is_published": True},
+    )
+    assert bad.status_code == 422
+    good = a.post(
+        "/api/admin/content/lessons",
+        json={
+            "title": "人工新增安全课", "category": "安全教育", "content": "内容" * 30,
+            "is_safety": True, "safety_reviewed": True, "is_published": True,
+            "sources": [{"title": "WHO", "url": "https://www.who.int/health-topics/sexual-health"}],
+        },
+    )
+    assert good.status_code == 200, good.text
+    assert good.json()["reviewed_by"] == "小月"
+    # Hidden draft safety content may be saved unreviewed, but publishing is blocked.
+    draft = a.post(
+        "/api/admin/content/lessons",
+        json={"title": "待核验安全草稿", "category": "安全教育", "content": "内容" * 30, "is_safety": True, "is_published": False},
+    )
+    assert draft.status_code == 200
+    assert a.patch(f"/api/admin/content/lessons/{draft.json()['id']}/visibility", json={"is_published": True}).status_code == 409

@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from .crypto import Cipher
+
+
+def _write_key(path: Path, force: bool) -> int:
+    if path.exists() and not force:
+        print(f"密钥文件已存在：{path}。为安全起见不会覆盖；如确需重建请加 --force（旧数据将无法解密）。", file=sys.stderr)
+        return 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = Cipher.generate_key()
+    path.write_text(key + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    print(f"已生成密钥：{path}")
+    print("请立即把该文件单独离线备份，并与数据库、备份文件分开保管。丢失密钥将无法解密已有敏感数据。")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m app.cli", description="之间 · Between 管理工具")
+    sub = parser.add_subparsers(dest="command", required=True)
+    gen = sub.add_parser("generate-key", help="生成一个 Fernet 加密密钥，可分别用于数据加密或备份加密")
+    gen.add_argument("--out", required=True, help="密钥文件路径")
+    gen.add_argument("--force", action="store_true", help="覆盖已存在的密钥文件（危险）")
+    args = parser.parse_args(argv)
+    if args.command == "generate-key":
+        return _write_key(Path(args.out), args.force)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

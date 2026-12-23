@@ -1,0 +1,32 @@
+# local runtime data and generated secrets (never commit keys or private data)
+data/
+secrets/*.key
+secrets/*.pem
+backups/
+.env
+.acl-reports/
+.tmp/
+.testdata/
+.pydeps/
+.deps-probe/
+.venv/
+.pnpm-store/
+.tools/
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv*/
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,58 @@
+name: between
+
+services:
+  couple-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # 本地构建时默认为 between:latest。
+    # 使用 GitHub Container Registry 已发布的镜像时，在 .env 设置：
+    # BETWEEN_IMAGE=ghcr.io/sagehere/between:latest
+    image: "${BETWEEN_IMAGE:-between:latest}"
+    container_name: couple-app
+    restart: unless-stopped
+    environment:
+      APP_DATA_DIR: /data
+      APP_DB_PATH: /data/between.sqlite3
+      APP_STATIC_DIR: /srv/static
+      APP_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      APP_BACKUP_KEY_FILE: /run/secrets/backup_key
+      APP_COOKIE_SECURE: "${APP_COOKIE_SECURE:-1}"
+      APP_TIMEZONE: "${APP_TIMEZONE:-Asia/Shanghai}"
+      AI_BASE_URL: "${AI_BASE_URL:-}"
+      AI_API_KEY: "${AI_API_KEY:-}"
+      AI_MODEL: "${AI_MODEL:-}"
+      AI_TIMEOUT_SECONDS: "${AI_TIMEOUT_SECONDS:-25}"
+    volumes:
+      - couple_data:/data
+    secrets:
+      - encryption_key
+      - backup_key
+    # Do not publish 8080 to the host. The existing reverse proxy joins the
+    # same Docker network and forwards HTTPS traffic to http://couple-app:8080.
+    expose:
+      - "8080"
+    networks:
+      - default
+      - proxy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+networks:
+  proxy:
+    external: true
+    name: "${PROXY_NETWORK:-proxy}"
+
+volumes:
+  couple_data:
+    name: "${DATA_VOLUME_NAME:-between_couple_data}"
+
+secrets:
+  encryption_key:
+    file: ./secrets/encryption.key
+  backup_key:
+    file: ./secrets/backup.key
