@@ -123,6 +123,7 @@ onMounted(load);
 function toggleActivity(id: string) {
   const idx = form.activities.indexOf(id);
   if (idx >= 0) form.activities.splice(idx, 1);
+  else if (form.activities.length >= 30) toast("活动最多 30 项，请先移除已选活动。", "info");
   else form.activities.push(id);
 }
 
@@ -184,7 +185,7 @@ async function save() {
   saving.value = true;
   try {
     if (editingId.value) {
-      const data = await put(`/api/plans/${encodeURIComponent(editingId.value)}`, body);
+      const data = await put(`/api/plans/${encodeURIComponent(editingId.value)}`, { ...body, version: initialVersion.value });
       if (data.version > initialVersion.value) {
         toast(`已保存为第 ${data.version} 版。原有确认全部失效，请双方重新确认。`, "success", 4200);
       } else {
@@ -336,7 +337,7 @@ async function save() {
           <div class="row between wrap">
             <div>
               <h2 class="form-section-title no-margin"><span class="step-no">✦</span> 让 AI 起草一份草案 <small>可选</small></h2>
-              <p class="form-hint no-margin">只是草案，会填入上面的表单供你们修改；不会自动保存，也不会替任何人确认。</p>
+              <p class="form-hint no-margin">双方授权共同兴趣后，草案才会加入双方都感兴趣的匹配创意。草案不会自动保存或确认。</p>
             </div>
             <button type="button" class="btn btn-soft btn-sm" @click="showAi = !showAi">
               <Icon name="sparkle" :size="15" /> {{ showAi ? "收起" : "展开起草" }}

@@ -49,6 +49,10 @@ class PlanBody(BaseModel):
     roles: dict[str, str] = Field(default_factory=dict)
 
 
+class PlanUpdate(PlanBody):
+    version: int = Field(ge=1)
+
+
 class ConfirmBody(BaseModel):
     version: int = Field(ge=1)
     round: int
@@ -126,7 +130,9 @@ def _validate_plan_body(db: sqlite3.Connection, body: PlanBody, members: list[sq
     activities = []
     seen_creative = set()
     seen_title = set()
-    for act in body.activities[:30]:
+    if len(body.activities) > 30:
+        raise HTTPException(status_code=422, detail="活动最多 30 项")
+    for act in body.activities:
         cid = (act.creative_id or "").strip() or None
         title_text = (act.title or "").strip()
         if cid:
@@ -253,13 +259,15 @@ def get_plan(
 @router.put("/{plan_id}")
 def update_plan(
     plan_id: str,
-    body: PlanBody,
+    body: PlanUpdate,
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
     db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
+    if body.version != plan["version"]:
+        raise HTTPException(status_code=409, detail="计划已有新版本，本次未保存。请刷新页面核对最新内容后再修改。")
     if plan["lifecycle"] in ("ended", "cancelled"):
         raise HTTPException(status_code=409, detail="已结束或已取消的计划不能再修改")
     if plan["started_at"]:
@@ -694,8 +702,8 @@ def save_review(
             """,
             (review_id, field.key, cipher.encrypt_json(value), 1 if field.shared else 0, ts),
         )
-    db.commit()
     evaluate_badges(db, user["space_id"])
+    db.commit()
     return _review_payload(db, cipher, plan, user)
 
 
@@ -726,6 +734,6 @@ def submit_review(
         "UPDATE reviews SET status = 'submitted', submitted_at = COALESCE(submitted_at, ?), updated_at = ? WHERE id = ?",
         (ts, ts, review["id"]),
     )
-    db.commit()
     evaluate_badges(db, user["space_id"])
+    db.commit()
     return _review_payload(db, cipher, plan, user)

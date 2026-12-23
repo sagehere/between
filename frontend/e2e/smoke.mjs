@@ -171,6 +171,12 @@ try {
   await shot(alice, "08-plan-detail-mobile.png");
   console.log("plan created via UI:", planUrl);
 
+  await alice.getByRole("link", { name: "修改计划" }).click();
+  await alice.getByPlaceholder(/想怎样开始/).fill("先喝茶聊天，再一起决定。");
+  await alice.getByRole("button", { name: "保存修改并重新确认" }).click();
+  await alice.waitForURL(planUrl);
+  await waitText(alice, "第 2 版");
+
   await alice.getByRole("button", { name: /我确认这一版计划/ }).click();
   await waitText(alice, "等待 阿川 确认");
   await bob.goto(`${base}${new URL(planUrl).pathname}`, { waitUntil: "networkidle" });
@@ -284,6 +290,12 @@ try {
   await bob.locator(".timeline").waitFor();
   const timelineAfter = await bob.locator(".timeline").innerText();
   if (!timelineAfter.includes("DIARY_SHARED_SENTENCE")) throw new Error("snapshot changed after original edit");
+  await alice.getByRole("button", { name: "分享整篇" }).click();
+  await alice.locator(".preview-text").filter({ hasText: "原文已经改写" }).waitFor();
+  await alice.getByRole("button", { name: /确认分享/ }).click();
+  await alice.locator(".preview-modal").waitFor({ state: "detached" });
+  await bob.reload({ waitUntil: "networkidle" });
+  await waitText(bob, "原文已经改写");
   await bob.goto(`${base}/records?tab=badges`, { waitUntil: "networkidle" });
   await bob.locator(".badge-card").first().waitFor();
   await shot(bob, "15-badges-desktop.png");

@@ -32,7 +32,7 @@ const allowedButWaiting = computed<any[]>(() =>
 
 const quickActions = [
   { kind: "recommend", icon: "sparkles", title: "推荐下一步", desc: "根据已授权的共同兴趣与进度，给出温和的建议。" },
-  { kind: "plan", icon: "feather", title: "起草计划草案", desc: "只生成草案，不会替你们确认，也不会直接创建计划。" },
+  { kind: "plan", icon: "feather", title: "起草计划草案", desc: "双方授权共同兴趣后才会加入匹配创意。不会自动保存或确认。" },
   { kind: "summary", icon: "notebook", title: "阶段总结", desc: "只回顾已分享且双方都授权的记录。" },
 ];
 

@@ -51,6 +51,7 @@ def compute_matches(
     choice_maps = get_choice_map(db, cipher, space_id)
     first = choice_maps.get(members[0], {})
     second = choice_maps.get(members[1], {})
+    refused = {tid for choices in (first, second) for tid, choice in choices.items() if choice == "refuse"}
 
     topics = db.execute(
         "SELECT * FROM topics WHERE is_published = 1 ORDER BY sort_order, id"
@@ -109,7 +110,8 @@ def compute_matches(
         if level == "creative":
             item["creatives"] = []
             for creative in creatives:
-                if topic["id"] in json.loads(creative["topic_ids"] or "[]"):
+                linked = json.loads(creative["topic_ids"] or "[]")
+                if topic["id"] in linked and refused.isdisjoint(linked):
                     item["creatives"].append(
                         {
                             "id": creative["id"],

@@ -166,10 +166,13 @@ def share_diary(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     row = _own_entry(db, user, entry_id)
     title = cipher.decrypt_text(row["title_enc"])
     content = cipher.decrypt_text(row["content_enc"])
     text = _snapshot_text(title, content, body.mode, body.text)
+    if body.mode == "full" and body.text != text:
+        raise HTTPException(status_code=409, detail="日记与预览内容不一致，未分享。请重新预览后确认。")
     ts = now_iso()
     kind = "diary_full" if body.mode == "full" else "diary_excerpt"
     cur = db.execute(

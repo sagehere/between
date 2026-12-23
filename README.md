@@ -32,6 +32,14 @@
 - **隐私与安全基础**：scrypt 密码哈希、登录失败限制与临时锁定、会话 Cookie（HttpOnly / SameSite=Lax / HTTPS 下 Secure）、服务端逐请求权限检查、敏感字段 Fernet 字段级加密、SQLite 一致性快照 + 独立备份密钥加密备份、恢复验证与旧库保留、安全响应头。
 - **部署**：一个应用容器（FastAPI 提供 API 与构建好的 Vue 3 + TypeScript 页面），SQLite 在 Docker 命名卷；不发布公网端口，沿用现有 HTTPS 反向代理与共同 Docker 网络。提供 `Dockerfile`、`docker-compose.yml`、`.env.example`、`secrets/README.md` 和中文部署维护文档。
 
+### 更新已有安装
+
+请一起更新前端和后端，刷新已打开的页面。无需迁移数据库。自建客户端需同步以下变化。
+
+- 修改计划时，`PUT /api/plans/{id}` 必须携带读取时的 `version`。版本过期返回 409，请重新读取并核对双方的修改。每份计划最多 30 项活动，超出返回 422。
+- 确认日记分享时，将预览返回的 `mode` 和 `text` 原样发到 `POST /api/diary/{id}/share`。整篇内容变化时返回 409，请重新预览。
+- AI 草案仅在双方授权共同兴趣后加入匹配创意。指定主题时仅选该主题下双方都感兴趣的低强度创意。多主题创意只要关联任一明确拒绝的主题，就从共同推荐和草案活动中排除。AI 生成的自由文本仍需双方自行核对。
+
 ## 技术栈与目录
 
 - 后端：FastAPI（Python 3.12）、SQLite（标准库 `sqlite3`）、`cryptography`（Fernet）、`httpx`（调用 OpenAI 兼容接口与测试）。
@@ -56,7 +64,7 @@ backend/
     backup.py          加密备份与恢复 CLI
     cli.py             密钥生成 CLI
     routes/            auth / content / preferences / plans / records / ai_routes / admin / home
-  tests/               pytest 测试（29 个测试）
+  tests/               pytest 测试
   requirements.txt / requirements-dev.txt
 frontend/
   e2e/smoke.mjs       真实浏览器端到端冒烟（playwright-core + 本机 Chrome，可选开发工具）
@@ -198,9 +206,9 @@ docker compose up -d --no-build
 
 | 验证层级 | 状态 | 说明 |
 | --- | --- | --- |
-| 本地自动化测试 | ✅ 已执行 | Python 3.12；`pytest` 共 29 项全部通过；使用真实 SQLite、真实 Fernet 加密与真实 HTTP 路由（FastAPI TestClient） |
+| 本地自动化测试 | ✅ 已执行 | Python 3.12 下 `pytest` 共 32 项全部通过，覆盖 SQLite、Fernet 加密及 FastAPI 路由 |
 | 前端类型检查 / 构建 | ✅ 已执行 | `vue-tsc --noEmit` 通过；Vite 生产构建成功 |
-| 本地浏览器交互检查 | ✅ 已执行 | 本地启动应用，用 Edge（无头）+ Playwright Core 走通双账号关键路径；`frontend/e2e/smoke.mjs` 退出码 0，无页面脚本错误；手机 390×844 与桌面 1440×900 截图见 [docs/screenshots](docs/screenshots) |
+| 本地浏览器交互检查 | ✅ 已执行 | 无头 Chrome 与 Playwright Core 走通双账号关键路径，含计划改版、双重确认、日记片段与整篇分享。`frontend/e2e/smoke.mjs` 退出码 0。历史截图见 [docs/screenshots](docs/screenshots) |
 | 模拟 AI 接口 | ✅ 已执行 | 测试中用 `httpx.MockTransport` 模拟 OpenAI 兼容服务：鉴权头、请求格式、授权范围、撤回、超时/错误、计划草案、候选稿审核 |
 | 真实外部模型服务 | ⚠️ 未执行 | 需要部署者配置服务地址、模型与密钥后，用非私密示例自行验证 |
 | 真实 VPS / Docker 网络 / HTTPS 代理 | ⚠️ 未执行 | 当前交付环境未安装 Docker，也没有可用的真实 VPS 代理；需按部署文档在目标 VPS 验证容器、反向代理网络、域名与恢复演练。本地验证不能替代真实 VPS 验证 |

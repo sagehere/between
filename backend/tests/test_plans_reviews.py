@@ -17,6 +17,7 @@ from support import (
 
 def _update_body(plan: dict, **overrides) -> dict:
     body = {
+        "version": plan["version"],
         "title": plan["title"],
         "description": plan["description"],
         "topic_id": plan["topic_id"],
@@ -28,6 +29,31 @@ def _update_body(plan: dict, **overrides) -> dict:
     }
     body.update(overrides)
     return body
+
+
+def test_stale_edit_cannot_overwrite_new_boundaries(couple):
+    a, b = couple["a"], couple["b"]
+    plan = create_plan(a, couple["alice"]["id"], couple["bob"]["id"])
+    url = f"/api/plans/{plan['id']}"
+    assert a.put(url, json=_update_body(plan, boundaries="new")).is_success
+    stale = _update_body(plan, title="rename")
+    assert b.put(url, json=stale).status_code == 409
+    del stale["version"]
+    assert b.put(url, json=stale).status_code == 422
+    current = b.get(url).json()
+    assert current["boundaries"] == "new" and current["version"] == 2
+
+
+def test_activity_limit(couple):
+    a = couple["a"]
+    body = {"title": "test", "roles": {str(couple[k]["id"]): "co" for k in ("alice", "bob")}}
+    for count in (29, 30, 31):
+        body["activities"] = [{"title": str(i)} for i in range(count)]
+        result = a.post("/api/plans", json=body)
+        if count <= 30:
+            assert len(result.json()["activities"]) == count
+        else:
+            assert result.status_code == 422
 
 
 def test_plan_requires_two_members_and_valid_roles(env):

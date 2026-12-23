@@ -532,13 +532,22 @@ def feature_plan_draft(
         if row:
             topic = {"id": row["id"], "title": row["title"], "intro": row["intro"], "caution": row["caution"]}
     wishes = _clean_str(payload.get("wishes"), 1000)
-    creatives = db.execute(
-        "SELECT id, title, category, intensity, caution, description FROM creatives WHERE is_published = 1 ORDER BY sort_order"
-    ).fetchall()
+
+    def eligible_creatives() -> dict[str, dict]:
+        if "common_interests" not in used:
+            return {}
+        return {
+            card["id"]: card
+            for match in compute_matches(db, cipher, user["space_id"])
+            if not topic_id or match["topic"]["id"] == topic_id
+            for card in match.get("creatives", [])
+            if card["intensity"] <= 2
+        }
+
+    creatives = eligible_creatives()
     creative_lines = "\n".join(
         f"- {r['id']}｜{r['title']}｜{r['category']}｜强度{r['intensity']}｜{r['description'][:80]}"
-        for r in creatives
-        if r["intensity"] <= 2
+        for r in creatives.values()
     )
     messages = _messages_for(
         (
@@ -547,7 +556,7 @@ def feature_plan_draft(
             '"activities": [{"creative_id": "必须是下方列表中存在的 id"}], "note": "给两人的一句提醒"}。'
             "草案只能是建议，不能代表任何一方确认或同意；边界要包含安全词、随时暂停与低风险原则；不要包含高危玩法。"
             + _public_knowledge(db)
-            + "\n【可引用的公共创意库（只选强度 1–2 的条目）】\n"
+            + "\n仅可从下列创意选择活动，最多 30 项。列表为空时 activities 返回空数组，只起草沟通和准备事项。\n"
             + creative_lines
         ),
         context,
@@ -567,14 +576,18 @@ def feature_plan_draft(
     data = extract_json(raw)
     if not isinstance(data, dict):
         raise AIBadResponse("AI 返回的计划草案格式不正确，请重试。")
-    allowed_ids = {r["id"]: r["title"] for r in creatives if r["intensity"] <= 2}
+    # Preferences can change while the model is responding.
+    allowed_ids = creatives.keys() & eligible_creatives().keys()
     activities = []
     for item in data.get("activities", []) if isinstance(data.get("activities"), list) else []:
         if not isinstance(item, dict):
             continue
         cid = item.get("creative_id")
-        if cid in allowed_ids and all(a["creative_id"] != cid for a in activities):
-            activities.append({"creative_id": cid, "title": allowed_ids[cid]})
+        if isinstance(cid, str) and cid in allowed_ids and all(a["creative_id"] != cid for a in activities):
+            activities.append({"creative_id": cid, "title": creatives[cid]["title"]})
+            if len(activities) == 30:
+                break
+
     def str_list(value: Any, limit: int = 10) -> list[str]:
         if not isinstance(value, list):
             return []

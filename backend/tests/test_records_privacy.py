@@ -56,9 +56,13 @@ def test_diary_is_private_and_sharing_copies_exact_selected_text(env, couple):
     db.close()
 
     # Editing the original never changes an already shared copy.
+    share = f"/api/diary/{eid}/share"
+    preview = a.post(share + "/preview", json={"mode": "full"}).json()
     new_content = "原文已经改写，不再包含旧句子。\n\n新增的后记_NEW_EPILOGUE"
     r = a.put(f"/api/diary/{eid}", json={"title": "改过的标题", "content": new_content})
     assert r.status_code == 200
+    assert a.post(share, json={"mode": "full", "text": preview["text"]}).status_code == 409
+    assert a.post(share, json={"mode": "full"}).status_code == 409
     snapshots_b = b.get("/api/snapshots").json()["items"]
     assert snapshots_b[0]["text"] == secret_b
     # Timeline still carries the old snapshot copy, not the new content.
@@ -66,7 +70,8 @@ def test_diary_is_private_and_sharing_copies_exact_selected_text(env, couple):
     assert secret_b in tl and "NEW_EPILOGUE" not in tl
 
     # Full share copies the whole entry at that moment (title + content).
-    r = a.post(f"/api/diary/{eid}/share", json={"mode": "full"})
+    preview = a.post(share + "/preview", json={"mode": "full"}).json()
+    r = a.post(share, json={"mode": "full", "text": preview["text"]})
     assert r.status_code == 200
     full_snap = r.json()
     assert "改过的标题" in full_snap["text"] and "NEW_EPILOGUE" in full_snap["text"]
@@ -127,6 +132,7 @@ def test_timeline_and_badges_only_use_shared_review_content(env, couple):
     # Submit Alice's review -> her shared item appears, nothing private does.
     assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 200
     tl_json = json.dumps(b.get("/api/timeline").json(), ensure_ascii=False)
+    assert "badge-first_shared_review" in tl_json
     assert "ALICE_SHARE_温暖灯光" in tl_json
     assert "ALICE_SECRET_不要出现在共同空间" not in tl_json
     review_items = [i for i in b.get("/api/timeline").json()["items"] if i["type"] == "shared_review"]
@@ -140,7 +146,13 @@ def test_timeline_and_badges_only_use_shared_review_content(env, couple):
         "comfort": 2, "satisfaction": 3, "trust": 5, "will_again": 4,
         "sensory_memory": "BOB_SHARE_很安静", "next_tweak": "BOB_SECRET_只给自己",
     }
-    submit_review(b, pid, bob_values, ["trust"], template_id="R05", template_items=items)
+    submit_review(b, pid, bob_values, [], template_id="R05", template_items=items)
+    assert "badge-mutual_share" not in a.get("/api/timeline").text
+    assert b.put(
+        f"/api/plans/{pid}/reviews",
+        json={"template_id": "R05", "fields": make_review_fields(items, bob_values, ["trust"])},
+    ).is_success
+    assert "badge-mutual_share" in a.get("/api/timeline").text
     earned = {m["code"] for m in a.get("/api/milestones").json()["items"] if m["awarded"]}
     assert "mutual_share" in earned
     tl_json = json.dumps(a.get("/api/timeline").json(), ensure_ascii=False)

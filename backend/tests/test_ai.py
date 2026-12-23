@@ -60,7 +60,9 @@ def test_ai_request_scope_consent_and_withdrawal(env, couple):
     assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 200
     diary = a.post("/api/diary", json={"title": "DIARY_PRIVATE_TITLE", "content": "DIARY_PRIVATE_PART_只给自己\n\nDIARY_SHARED_PART_愿意分享"}).json()
     assert a.post(f"/api/diary/{diary['id']}/share", json={"mode": "excerpt", "text": "DIARY_SHARED_PART_愿意分享"}).status_code == 200
-    assert a.post(f"/api/diary/{diary['id']}/share", json={"mode": "full"}).status_code == 200
+    share = f"/api/diary/{diary['id']}/share"
+    preview = a.post(share + "/preview", json={"mode": "full"}).json()
+    assert a.post(share, json={"mode": "full", "text": preview["text"]}).status_code == 200
     # Alice completes a lesson (personal learning progress).
     first_lesson = a.get("/api/topics").json()["items"][0]["lesson_ids"][0]
     first_lesson_title = a.get(f"/api/lessons/{first_lesson}").json()["title"]
@@ -263,17 +265,49 @@ def test_plan_draft_is_only_a_draft_and_filters_invalid_activities():
     draft = data["draft"]
     assert draft["title"] == "月光下的轻触"
     assert draft["boundaries"] == ["红灯立即停止", "不触碰颈部", "不进行任何呼吸限制"]
-    assert [act["creative_id"] for act in draft["activities"]] == ["c001", "c041"]
-    assert all(act["title"] for act in draft["activities"])
+    assert draft["activities"] == []
     assert "草案" in data["disclaimer"] and "双方分别确认" in data["disclaimer"]
     assert data["used_categories"] == []
     text = _messages_text(calls[-1])
     assert "PRIVATE_DRAFT_SECRET" not in text
+    assert "c001" not in text
     assert "一起认识 BDSM" in text  # topic chosen explicitly by the user is public library data
     # Merely generating a draft creates no plan and confirms nothing.
     assert a.get("/api/plans").json()["items"] == []
     assert b.get("/api/plans").json()["items"] == []
     assert a.get(f"/api/plans/whatever").status_code == 404
+
+
+def test_draft_filters_by_consent_topic_and_current_matches():
+    def handler(request):
+        if "change during request" in request.content.decode():
+            assert b.put("/api/preferences/t006", json={"choice": "refuse"}).is_success
+        return ai_text_response(json.dumps({"activities": [{"creative_id": cid} for cid in ("c001", "c005", "c041", [])]}))
+
+    env, calls = make_ai_env(handler)
+    c = setup_couple(env)
+    a, b = c["a"], c["b"]
+    for client in (a, b):
+        for topic in ("t001", "t005", "t043"):
+            assert client.put(f"/api/preferences/{topic}", json={"choice": "interested"}).is_success
+    _set_consent(a, "common_interests")
+
+    def ids(topic=None, wishes=""):
+        result = a.post("/api/ai/plan-draft", json={"topic_id": topic, "wishes": wishes}).json()
+        return [act["creative_id"] for act in result["draft"]["activities"]]
+
+    assert ids() == [] and "c001" not in _messages_text(calls[-1])
+    _set_consent(b, "common_interests")
+    assert ids("t001") == ["c001"]
+    assert ids() == ["c001", "c005", "c041"]
+    assert b.put("/api/preferences/t005", json={"choice": "refuse"}).is_success
+    assert b.put("/api/preferences/t043", json={"choice": "curious"}).is_success
+    assert ids() == ["c001"]
+    assert "c005" not in _messages_text(calls[-1]) and "c041" not in _messages_text(calls[-1])
+    # c001 also links to t006. A second tag must not bypass a refusal.
+    assert ids(wishes="change during request") == []
+    assert "c001" in _messages_text(calls[-1])
+    assert ids() == []
 
 
 def test_ai_candidates_require_manual_approval_and_safety_source_verification():

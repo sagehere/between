@@ -243,13 +243,14 @@ async function confirmShare() {
   try {
     await post(`/api/diary/${currentEntry.value.id}/share`, {
       mode: previewMode.value,
-      text: previewMode.value === "excerpt" ? selectedText.value : null,
+      text: previewText.value,
     });
     previewOpen.value = false;
     selectedText.value = "";
     toast("已分享到共同时间线。这是当时的副本，之后修改原文不会改变它；分享不会自动授权 AI。", "success", 4800);
     await loadDiary();
   } catch (e: any) {
+    if (e.status === 409) previewOpen.value = false;
     toast(errorMessage(e), "error");
   } finally {
     sharing.value = false;
