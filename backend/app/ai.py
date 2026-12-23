@@ -349,12 +349,22 @@ SYSTEM_GUARDRAILS = (
 
 
 def _messages_for(system: str, context: str, user_content: str) -> list[dict[str, str]]:
+    # Many OpenAI-compatible endpoints accept only one system message and return
+    # HTTP 400 for several, so merge all instructions into a single system turn.
+    merged_system = "\n\n".join([system, SYSTEM_GUARDRAILS, "<授权摘要>\n" + context + "\n</授权摘要>"])
     return [
-        {"role": "system", "content": system},
-        {"role": "system", "content": SYSTEM_GUARDRAILS},
-        {"role": "system", "content": "<授权摘要>\n" + context + "\n</授权摘要>"},
+        {"role": "system", "content": merged_system},
         {"role": "user", "content": user_content},
     ]
+
+
+def _upstream_detail(response: httpx.Response, limit: int = 500) -> str:
+    """Best-effort, bounded excerpt of an upstream error body for diagnostics."""
+    try:
+        text = response.text or ""
+    except Exception:
+        return ""
+    return " ".join(text.split())[:limit]
 
 
 def chat_completion(
@@ -366,12 +376,14 @@ def chat_completion(
 ) -> str:
     if not settings.ai_configured:
         raise AIUnavailable("AI 接口尚未配置。核心功能不受影响，你仍然可以浏览课程、匹配、计划和记录。")
+    if settings.ai_max_tokens > 0:
+        max_tokens = min(max_tokens, settings.ai_max_tokens)
     base = settings.ai_base_url.rstrip("/")
     url = base if base.endswith("/chat/completions") else base + "/chat/completions"
     headers = {"Content-Type": "application/json"}
     if settings.ai_api_key:
         headers["Authorization"] = f"Bearer {settings.ai_api_key}"
-    body = {
+    body: dict[str, Any] = {
         "model": settings.ai_model,
         "messages": messages,
         "temperature": temperature,
@@ -380,8 +392,24 @@ def chat_completion(
     try:
         with httpx.Client(timeout=settings.ai_timeout, transport=settings.ai_transport) as client:
             response = client.post(url, headers=headers, json=body)
+            detail = _upstream_detail(response) if response.status_code >= 400 else ""
+            if response.status_code == 400 and any(
+                needle in detail.lower() for needle in ("max_tokens", "max_completion_tokens", "temperature")
+            ):
+                # Newer reasoning models reject max_tokens/temperature. Retry once
+                # with the compatible shape they ask for.
+                retry_body = {
+                    "model": settings.ai_model,
+                    "messages": messages,
+                    "max_completion_tokens": max_tokens,
+                }
+                response = client.post(url, headers=headers, json=retry_body)
+                detail = _upstream_detail(response) if response.status_code >= 400 else ""
             if response.status_code >= 400:
-                raise AIUnavailable(f"AI 服务返回错误（HTTP {response.status_code}），请稍后再试。")
+                message = f"AI 服务返回错误（HTTP {response.status_code}）"
+                if detail:
+                    message += f"：{detail}"
+                raise AIUnavailable(message + "，请稍后再试。")
             data = response.json()
     except httpx.TimeoutException as exc:
         raise AITimeout("AI 服务响应超时，请稍后再试。其他功能不受影响。") from exc

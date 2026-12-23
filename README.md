@@ -106,7 +106,14 @@ cd backend && uvicorn app.main:create_app --factory --reload --port 8000
 2. 用另一个浏览器会话 / 隐身窗口打开同一地址，选择「使用邀请码加入」创建第二个账号；
 3. 即可完整体验两人流程。本地 HTTP 下默认不启用 Secure Cookie；部署到 HTTPS 代理时由 compose 设置 `APP_COOKIE_SECURE=1`。
 
-如需本地开启 AI：在启动后端前设置 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`（可选 `AI_TIMEOUT_SECONDS`）。不设置时助手会提示未配置，其他功能不受影响。
+如需本地开启 AI：在启动后端前设置 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`（可选 `AI_TIMEOUT_SECONDS`、`AI_MAX_TOKENS`）。不设置时助手会提示未配置，其他功能不受影响。
+
+内置内容带种子版本号：升级后启动时，若种子版本变化，会自动按当前 `seed_data` 刷新 `is_builtin=1` 的内容（保留管理员「隐藏/显示」的选择，不改非内置内容）。也可手动检查与重装：
+
+```bash
+python -m app.cli content-status     # 查看内置内容版本与前 5 个偏好主题（只读）
+python -m app.cli reseed-builtin     # 按当前种子数据刷新内置内容
+```
 
 前端单独开发：`cd frontend && pnpm dev`（Vite 运行在 `http://127.0.0.1:5173`，`/api` 代理到 `http://127.0.0.1:8000`，后端需已启动）。
 
@@ -206,7 +213,7 @@ docker compose up -d --no-build
 
 | 验证层级 | 状态 | 说明 |
 | --- | --- | --- |
-| 本地自动化测试 | ✅ 已执行 | Python 3.12 下 `pytest` 共 32 项全部通过，覆盖 SQLite、Fernet 加密及 FastAPI 路由 |
+| 本地自动化测试 | ✅ 已执行 | Python 3.12 下 `pytest` 共 35 项全部通过，覆盖 SQLite、Fernet 加密、内置内容种子刷新及 FastAPI 路由 |
 | 前端类型检查 / 构建 | ✅ 已执行 | `vue-tsc --noEmit` 通过；Vite 生产构建成功 |
 | 本地浏览器交互检查 | ✅ 已执行 | 无头 Chrome 与 Playwright Core 走通双账号关键路径，含计划改版、双重确认、日记片段与整篇分享。`frontend/e2e/smoke.mjs` 退出码 0。历史截图见 [docs/screenshots](docs/screenshots) |
 | 模拟 AI 接口 | ✅ 已执行 | 测试中用 `httpx.MockTransport` 模拟 OpenAI 兼容服务：鉴权头、请求格式、授权范围、撤回、超时/错误、计划草案、候选稿审核 |

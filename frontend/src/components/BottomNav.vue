@@ -17,7 +17,7 @@ const items = [
         :href="item.to"
         :class="{ 'router-link-active': item.exact ? isExactActive : isActive }"
         :aria-current="(item.exact ? isExactActive : isActive) ? 'page' : undefined"
-        @click.prevent="navigate"
+        @click="navigate"
       >
         <span class="nav-icon"><Icon :name="item.icon" :size="22" :stroke-width="1.6" /></span>
         <span class="nav-label">{{ item.label }}</span>

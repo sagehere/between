@@ -441,3 +441,42 @@ def test_ai_candidates_require_manual_approval_and_safety_source_verification():
     )
     assert draft.status_code == 200
     assert a.patch(f"/api/admin/content/lessons/{draft.json()['id']}/visibility", json={"is_published": True}).status_code == 409
+
+
+def test_chat_sends_one_system_message_and_retries_reasoning_model_400():
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "max_tokens" in body:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}},
+            )
+        return ai_text_response("兼容重试成功")
+
+    ai_env, calls = make_ai_env(handler)
+    c = setup_couple(ai_env)
+    r = _chat(c["a"])
+    assert r.status_code == 200, r.text
+    assert r.json()["reply"] == "兼容重试成功"
+    assert len(calls) == 2
+    first, second = calls[0]["body"], calls[1]["body"]
+    assert "max_tokens" in first
+    assert "max_completion_tokens" in second and "max_tokens" not in second
+    assert "temperature" not in second
+    systems = [m for m in first["messages"] if m["role"] == "system"]
+    assert len(systems) == 1
+    from app import ai as ai_module
+    assert ai_module.SYSTEM_GUARDRAILS in systems[0]["content"]
+    assert "<授权摘要>" in systems[0]["content"]
+
+
+def test_upstream_400_detail_is_surfaced_in_error():
+    ai_env, calls = make_ai_env(
+        lambda request: httpx.Response(400, json={"error": {"message": "model 'foo' does not exist"}})
+    )
+    c = setup_couple(ai_env)
+    r = _chat(c["a"])
+    assert r.status_code == 503
+    detail = r.json()["detail"]
+    assert "HTTP 400" in detail and "does not exist" in detail
+    assert len(calls) == 1  # unrelated 400s are not retried

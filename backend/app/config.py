@@ -47,6 +47,7 @@ class Settings:
     ai_api_key: str = ""
     ai_model: str = ""
     ai_timeout: float = 25.0
+    ai_max_tokens: int = 0
     ai_transport: Any = None
     login_max_failures: int = 5
     login_lock_seconds: int = 300
@@ -111,6 +112,7 @@ def load_settings() -> Settings:
         ai_api_key=os.environ.get("AI_API_KEY", "").strip(),
         ai_model=os.environ.get("AI_MODEL", "").strip(),
         ai_timeout=_float_env("AI_TIMEOUT_SECONDS", 25.0),
+        ai_max_tokens=_int_env("AI_MAX_TOKENS", 0),
         login_max_failures=_int_env("APP_LOGIN_MAX_FAILURES", 5),
         login_lock_seconds=_int_env("APP_LOGIN_LOCK_SECONDS", 300),
     )

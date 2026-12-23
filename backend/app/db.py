@@ -289,6 +289,11 @@ CREATE TABLE IF NOT EXISTS content_candidates (
     review_note TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_events_space ON plan_events(space_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_snapshots_space ON shared_snapshots(space_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_confirmations_plan ON plan_confirmations(plan_id, version);
