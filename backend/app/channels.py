@@ -153,8 +153,11 @@ def send(settings, cfg, target, title, content):
 def challenge(db, settings, cipher, cfg, state, target):
     if not cfg.ready or not state or not target or not re.fullmatch("[0-9a-f]{32}", state):
         return
+    return send_challenge(db, settings, cipher, cfg, hash_token(state), target)
+
+
+def send_challenge(db, settings, cipher, cfg, digest, target):
     code = f"{secrets.randbelow(1000000):06d}"
-    digest = hash_token(state)
     changed = db.execute(
         """UPDATE push_requests SET target_enc=?, code_hash=?
            WHERE state_hash=? AND channel=? AND sender=? AND expires>? AND code_hash IS NULL""",
@@ -168,6 +171,7 @@ def challenge(db, settings, cipher, cfg, state, target):
             db.execute("UPDATE push_requests SET target_enc=NULL,code_hash=NULL WHERE state_hash=?", (digest,))
             db.commit()
             raise
+    return changed
 
 
 def poll(settings, cipher, previous, offset):

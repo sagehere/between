@@ -7,6 +7,20 @@ const status = ref<Record<string, { configured: boolean; mode: string }>>({});
 const forms = reactive<Record<string, { mode: string; token: string; secret: string }>>({});
 const windowOrigin = window.location.origin;
 const busy = ref(false);
+const friend = reactive({ request_id: "", friend_token: "" });
+
+async function sendFriendCode() {
+  busy.value = true;
+  try {
+    await post("/api/push/admin/pushplus/friend", friend);
+    friend.request_id = friend.friend_token = "";
+    toast("验证码已提交，请成员在原账号页完成绑定", "success");
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  } finally {
+    busy.value = false;
+  }
+}
 
 function hasChanges(channel: string) {
   const form = forms[channel];
@@ -81,6 +95,19 @@ async function save(channel: string, test = false) {
           <button type="button" class="btn btn-ghost btn-sm" :disabled="busy || hasChanges(channel) || !status[channel].configured" @click="save(channel, true)">测试已保存的配置</button>
         </div>
       </form>
+      <details v-if="channel === 'pushplus' && status[channel]?.configured" class="card mt-12">
+        <summary>已有好友辅助绑定</summary>
+        <form @submit.prevent="sendFriendCode">
+          <p class="small muted">核对成员身份后，用当前发送账号打开 PushPlus 的「我的好友」，复制该成员的好友令牌。请勿填写用户 Token 或索取成员的验证码。</p>
+          <label>成员提供的申请编号
+            <input v-model.trim="friend.request_id" required pattern="[a-f0-9]{12}" placeholder="12 位申请编号" />
+          </label>
+          <label>好友令牌
+            <input v-model.trim="friend.friend_token" type="password" autocomplete="new-password" minlength="32" maxlength="32" required />
+          </label>
+          <button :disabled="busy" class="btn btn-primary btn-sm mt-12">发送绑定验证码</button>
+        </form>
+      </details>
     </template>
   </section>
 </template>

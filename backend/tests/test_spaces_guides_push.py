@@ -436,6 +436,34 @@ def test_pushplus_saved_credentials_and_response_formats(env):
     assert "do-not-expose" not in result.text
 
 
+def test_existing_pushplus_friend_binding():
+    sent = []
+
+    def handler(request):
+        assert request.url.path == "/send"
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"code": 200})
+
+    env = Env("existing", pushplus_token="sender", pushplus_secret="secret",
+              push_transport=httpx.MockTransport(handler))
+    users = setup_couple(env)
+    admin, member = users["a"], users["b"]
+    request = member.post("/api/push/pushplus/bind?existing=true").json()
+    assert request["url"] == ""
+    url = "/api/push/admin/pushplus/friend"
+    body = {"request_id": request["request_id"], "friend_token": "a" * 32}
+    assert member.post(url, json=body).status_code == 403
+    assert admin.post(url, json={**body, "friend_token": "a,b"}).status_code == 422
+    assert admin.post(url, json=body).status_code == 200
+    assert admin.post(url, json=body).status_code == 409
+    assert len(sent) == 1 and sent[0]["to"] == body["friend_token"]
+    assert not member.get("/api/push/status").json()["channels"]["pushplus"]["bound"]
+    code = {"code": sent[0]["content"][:6]}
+    assert admin.post("/api/push/pushplus/verify", json=code).status_code == 409
+    assert member.post("/api/push/pushplus/verify", json=code).status_code == 200
+    assert member.get("/api/push/status").json()["channels"]["pushplus"]["bound"]
+
+
 def test_dual_push_scope_binding_and_retraction():
     from app import channels
     from app.crypto import Cipher

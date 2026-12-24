@@ -141,8 +141,29 @@ def callback(body: dict | None = None, db=Depends(get_db), settings=Depends(get_
     return {"code": 200, "msg": "success"}
 
 
+class ExistingFriend(BaseModel):
+    request_id: str = Field(pattern=r"^[a-f0-9]{12}$")
+    friend_token: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+
+
+@account_router.post("/admin/pushplus/friend")
+def existing_friend(body: ExistingFriend, admin=Depends(require_admin), db=Depends(get_db),
+                    settings=Depends(get_settings), cipher=Depends(get_cipher)):
+    cfg = channels.resolve(db, settings, cipher, "pushplus")
+    rows = db.execute(
+        """SELECT state_hash FROM push_requests WHERE channel='pushplus' AND sender=?
+           AND substr(state_hash,1,12)=? AND expires>? AND code_hash IS NULL""",
+        (cfg.sender, body.request_id, time.time()),
+    ).fetchall()
+    if not cfg.ready or len(rows) != 1 or not channels.send_challenge(
+        db, settings, cipher, cfg, rows[0]["state_hash"], body.friend_token
+    ):
+        raise HTTPException(409, "申请编号无效、已过期或验证码已发送，请核对当前绑定申请")
+    return {"ok": True}
+
+
 @account_router.post("/{channel}/bind")
-def start(channel: Channel, account=Depends(get_current_account), db=Depends(get_db),
+def start(channel: Channel, existing: bool = False, account=Depends(get_current_account), db=Depends(get_db),
           settings=Depends(get_settings), cipher=Depends(get_cipher)):
     cfg = channels.resolve(db, settings, cipher, channel)
     uid = account["id"]
@@ -158,6 +179,9 @@ def start(channel: Channel, account=Depends(get_current_account), db=Depends(get
     if not changed:
         raise HTTPException(429, "请间隔 30 秒再申请绑定")
     db.commit()
+    if channel == "pushplus":
+        return {"request_id": hash_token(state)[:12],
+                "url": "" if existing else channels.bind_url(settings, cfg, state)}
     return {"url": channels.bind_url(settings, cfg, state)}
 
 
