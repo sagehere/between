@@ -11,7 +11,7 @@ from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db, get_settings
 from ..services import jloads
 
-router = APIRouter(prefix="/api/ai", tags=["ai"])
+router = APIRouter(prefix="/ai", tags=["ai"])
 
 
 class ConsentBody(BaseModel):
@@ -59,7 +59,7 @@ def update_consent(
 ) -> dict:
     if category not in ai.CATEGORY_MAP:
         raise HTTPException(status_code=404, detail="未知的授权类别")
-    ai.set_consent(db, user["id"], category, body.allowed)
+    ai.set_consent(db, user["id"], user["space_id"], category, body.allowed)
     return ai.consent_overview(db, user)
 
 

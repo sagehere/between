@@ -8,10 +8,11 @@ from pydantic import BaseModel, Field
 from ..badges import evaluate_badges
 from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db
+from ..push_service import enqueue_event
 from ..services import jloads, members_of, plan_snapshot
 from ..utc import now_iso
 
-router = APIRouter(prefix="/api", tags=["records"])
+router = APIRouter(tags=["records"])
 
 
 class DiaryBody(BaseModel):
@@ -26,8 +27,12 @@ class PreviewBody(BaseModel):
 
 def _own_entry(db: sqlite3.Connection, user: sqlite3.Row, entry_id: int) -> sqlite3.Row:
     row = db.execute(
-        "SELECT * FROM diary_entries WHERE id = ? AND user_id = ? AND space_id = ?",
-        (entry_id, user["id"], user["space_id"]),
+        """
+        SELECT * FROM diary_entries
+        WHERE id = ? AND user_id = ? AND space_id = ?
+          AND julianday(created_at) >= julianday(?)
+        """,
+        (entry_id, user["id"], user["space_id"], user["joined_at"]),
     ).fetchone()
     if row is None:
         # 404 rather than 403 so the existence of a partner's private entry is not revealed.
@@ -67,7 +72,12 @@ def list_diary(
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
     rows = db.execute(
-        "SELECT * FROM diary_entries WHERE user_id = ? ORDER BY updated_at DESC, id DESC", (user["id"],)
+        """
+        SELECT * FROM diary_entries
+        WHERE user_id = ? AND space_id = ? AND julianday(created_at) >= julianday(?)
+        ORDER BY updated_at DESC, id DESC
+        """,
+        (user["id"], user["space_id"], user["joined_at"]),
     ).fetchall()
     return {"items": [_entry_payload(cipher, row) for row in rows], "note": "个人日记默认仅本人可见。"}
 
@@ -155,7 +165,7 @@ def preview_share(
     title = cipher.decrypt_text(row["title_enc"])
     content = cipher.decrypt_text(row["content_enc"])
     text = _snapshot_text(title, content, body.mode, body.text)
-    return {"mode": body.mode, "text": text, "note": "确认后，这段文字会以当时的副本保存到共同时间线；此后修改原文不会改变它。"}
+    return {"mode": body.mode, "text": text, "note": "确认后，这段文字会以当时的副本分享给当前空间成员；此后修改原文不会改变它。"}
 
 
 @router.post("/diary/{entry_id}/share")
@@ -179,6 +189,11 @@ def share_diary(
         "INSERT INTO shared_snapshots(space_id, author_id, source_entry_id, kind, text_enc, created_at) VALUES (?,?,?,?,?,?)",
         (user["space_id"], user["id"], entry_id, kind, cipher.encrypt_text(text), ts),
     )
+    enqueue_event(
+        db, cipher, space_id=int(user["space_id"]), event_type="snapshot_shared",
+        category="shared_record", actor_id=int(user["id"]), resource_type="record",
+        dedupe_key=f"snapshot_shared:{cur.lastrowid}",
+    )
     evaluate_badges(db, user["space_id"])
     db.commit()
     return {
@@ -187,7 +202,7 @@ def share_diary(
         "text": text,
         "author_id": user["id"],
         "created_at": ts,
-        "note": "已复制到共同时间线。分享给伴侣不会自动授权 AI。",
+        "note": "已复制到共同时间线。分享给当前成员不会自动授权 AI。",
     }
 
 
@@ -200,9 +215,10 @@ def list_snapshots(
     rows = db.execute(
         """
         SELECT s.*, u.display_name FROM shared_snapshots s JOIN users u ON u.id = s.author_id
-        WHERE s.space_id = ? AND s.revoked_at IS NULL ORDER BY s.created_at DESC, s.id DESC
+        WHERE s.space_id = ? AND s.revoked_at IS NULL AND julianday(s.created_at) >= julianday(?)
+        ORDER BY s.created_at DESC, s.id DESC
         """,
-        (user["space_id"],),
+        (user["space_id"], user["joined_at"]),
     ).fetchall()
     return {
         "items": [
@@ -233,6 +249,11 @@ def revoke_snapshot(
         raise HTTPException(status_code=403, detail="只有作者可以撤回这条分享")
     if row["revoked_at"] is None:
         db.execute("UPDATE shared_snapshots SET revoked_at = ? WHERE id = ?", (now_iso(), snapshot_id))
+        db.execute(
+            "UPDATE notification_outbox SET status='cancelled', title_enc='', last_error='分享已撤回' "
+            "WHERE space_id = ? AND resource_type = 'record' AND status IN ('pending', 'sending')",
+            (user["space_id"],),
+        )
         db.commit()
     return {"ok": True}
 
@@ -240,14 +261,15 @@ def revoke_snapshot(
 PLAN_EVENT_LABELS = {
     "plan_created": "创建了计划",
     "plan_updated": "更新了计划",
-    "plan_agreed": "双方商定了计划",
-    "plan_ready": "双方再次确认，此刻愿意开始",
+    "plan_agreed": "所有参与者商定了计划",
+    "plan_ready": "所有参与者再次确认，此刻愿意开始",
     "plan_started": "开始了探索",
     "plan_ended": "结束了探索",
     "plan_paused": "暂停了计划",
     "plan_resumed": "恢复了计划",
     "plan_cancelled": "取消了计划",
     "confirmation_withdrawn": "撤回了一次确认",
+    "membership_changed": "成员关系变化，计划需要重新确认",
 }
 FLAG_LABELS = {"roles": "分工变化", "content": "活动内容变化", "boundaries": "边界变化", "checklist": "准备清单变化", "created": "新建计划"}
 
@@ -266,13 +288,28 @@ def timeline(
 
     plans = {
         row["id"]: row
-        for row in db.execute("SELECT * FROM plans WHERE space_id = ?", (space_id,)).fetchall()
+        for row in db.execute(
+            """
+            SELECT p.* FROM plans p JOIN plan_participants pp ON pp.plan_id = p.id
+            WHERE p.space_id = ? AND pp.user_id = ? AND pp.left_at IS NULL
+            """,
+            (space_id, user["id"]),
+        ).fetchall()
+    }
+    joined_versions = {
+        row["plan_id"]: row["joined_version"]
+        for row in db.execute(
+            "SELECT plan_id, joined_version FROM plan_participants WHERE user_id = ? AND left_at IS NULL",
+            (user["id"],),
+        ).fetchall()
     }
     for row in db.execute(
         "SELECT * FROM plan_events WHERE space_id = ? ORDER BY created_at DESC, id DESC", (space_id,)
     ).fetchall():
         plan = plans.get(row["plan_id"])
         if plan is None:
+            continue
+        if int(row["version"]) < int(joined_versions.get(plan["id"], 1)):
             continue
         meta = jloads(row["meta"], {})
         title = cipher.decrypt_text(plan["title_enc"])
@@ -308,9 +345,10 @@ def timeline(
     for row in db.execute(
         """
         SELECT s.*, u.display_name FROM shared_snapshots s JOIN users u ON u.id = s.author_id
-        WHERE s.space_id = ? AND s.revoked_at IS NULL ORDER BY s.created_at DESC, s.id DESC
+        WHERE s.space_id = ? AND s.revoked_at IS NULL AND julianday(s.created_at) >= julianday(?)
+        ORDER BY s.created_at DESC, s.id DESC
         """,
-        (space_id,),
+        (space_id, user["joined_at"]),
     ).fetchall():
         items.append(
             {
@@ -333,8 +371,13 @@ def timeline(
                p.title_enc AS plan_title_enc, u.display_name
         FROM reviews r JOIN plans p ON p.id = r.plan_id JOIN users u ON u.id = r.user_id
         WHERE p.space_id = ? AND r.status = 'submitted'
+          AND EXISTS (
+              SELECT 1 FROM plan_participants pp
+              WHERE pp.plan_id = p.id AND pp.user_id = ? AND pp.left_at IS NULL
+                AND (r.submitted_at IS NULL OR julianday(r.submitted_at) >= julianday(pp.joined_at))
+          )
         """,
-        (space_id,),
+        (space_id, user["id"]),
     ).fetchall()
     for review in review_rows:
         template = db.execute("SELECT items FROM review_templates WHERE id = ?", (review["template_id"],)).fetchone()
@@ -374,8 +417,8 @@ def timeline(
 
     for row in db.execute(
         "SELECT sb.code, sb.awarded_at, b.name, b.description, b.icon FROM space_badges sb "
-        "JOIN badges b ON b.code = sb.code WHERE sb.space_id = ? ORDER BY sb.awarded_at DESC",
-        (space_id,),
+        "JOIN badges b ON b.code = sb.code WHERE sb.space_id = ? AND julianday(sb.awarded_at) >= julianday(?) ORDER BY sb.awarded_at DESC",
+        (space_id, user["joined_at"]),
     ).fetchall():
         items.append(
             {
@@ -391,7 +434,7 @@ def timeline(
         )
 
     items.sort(key=lambda item: item["date"], reverse=True)
-    return {"items": items[:200], "note": "共同时间线只展示双方共同经历与已分享的内容；未分享的复盘字段、私人日记和单项偏好不会出现在这里。"}
+    return {"items": items[:200], "note": "共同时间线只展示你参与的共同经历、加入空间后已分享的内容；未分享的复盘字段、私人日记和单项偏好不会出现在这里。"}
 
 
 @router.get("/milestones")
@@ -404,22 +447,29 @@ def milestones(
     rows = db.execute(
         """
         SELECT b.*, sb.awarded_at FROM badges b LEFT JOIN space_badges sb
-        ON sb.code = b.code AND sb.space_id = ? ORDER BY b.sort_order
+        ON sb.code = b.code AND sb.space_id = ? AND julianday(sb.awarded_at) >= julianday(?) ORDER BY b.sort_order
         """,
-        (user["space_id"],),
+        (user["space_id"], user["joined_at"]),
     ).fetchall()
     ended_plans = db.execute(
-        "SELECT COUNT(*) AS n FROM plans WHERE space_id = ? AND lifecycle = 'ended'", (user["space_id"],)
+        "SELECT COUNT(*) AS n FROM plans p JOIN plan_participants pp ON pp.plan_id = p.id "
+        "WHERE p.space_id = ? AND pp.user_id = ? AND pp.left_at IS NULL AND p.lifecycle = 'ended'",
+        (user["space_id"], user["id"]),
     ).fetchone()["n"]
     shared_snapshots = db.execute(
-        "SELECT COUNT(*) AS n FROM shared_snapshots WHERE space_id = ? AND revoked_at IS NULL", (user["space_id"],)
+        "SELECT COUNT(*) AS n FROM shared_snapshots WHERE space_id = ? AND revoked_at IS NULL AND julianday(created_at) >= julianday(?)",
+        (user["space_id"], user["joined_at"]),
     ).fetchone()["n"]
     shared_review_items = db.execute(
         """
         SELECT COUNT(*) AS n FROM review_values rv JOIN reviews r ON r.id = rv.review_id JOIN plans p ON p.id = r.plan_id
         WHERE p.space_id = ? AND r.status = 'submitted' AND rv.shared = 1
+          AND EXISTS (
+              SELECT 1 FROM plan_participants pp
+              WHERE pp.plan_id = p.id AND pp.user_id = ? AND pp.left_at IS NULL
+          )
         """,
-        (user["space_id"],),
+        (user["space_id"], user["id"]),
     ).fetchone()["n"]
     items = [
         {

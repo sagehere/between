@@ -34,11 +34,11 @@ const canCreate = computed(() => (data.value?.member_count || 0) >= 2);
 function hintFor(plan: any): string {
   switch (plan.state) {
     case "negotiating":
-      return plan.my_confirmations.agree ? "你已确认 · 等待对方" : "需要你确认分工与内容";
+      return plan.my_confirmations.agree ? "你已确认 · 等待其他参与者" : "需要你确认分工与内容";
     case "agreed":
-      return plan.my_confirmations.ready ? "你已再次确认 · 等待对方" : "需要你进行开始前确认";
+      return plan.my_confirmations.ready ? "你已再次确认 · 等待其他参与者" : "需要你进行开始前确认";
     case "ready":
-      return "双方当前愿意开始";
+      return plan.state_label || "所有参与者当前愿意开始";
     case "in_progress":
       return "正在探索中";
     case "paused":
@@ -74,7 +74,7 @@ function needsMe(plan: any): boolean {
       <div>
         <p class="eyebrow">一起商量，一起确认</p>
         <h1 class="page-title">探索计划</h1>
-        <p class="page-sub">每份计划都单独选择角色。角色、内容或边界一旦变化，原有确认全部失效，需要双方重新确认。</p>
+        <p class="page-sub">每份计划都单独选择参与者和角色。参与者、内容或边界一旦变化，原有确认全部失效，需要所有参与者重新确认。</p>
       </div>
       <RouterLink v-if="canCreate" to="/plans/new" class="btn btn-primary">
         <Icon name="plus" :size="17" /> 新建计划
@@ -92,14 +92,14 @@ function needsMe(plan: any): boolean {
     <template v-else-if="data">
       <div v-if="!canCreate" class="notice notice-gold mb-16">
         <Icon name="heart" :size="18" />
-        <div><strong>还差伴侣加入</strong> · 需要两个人都在空间里，才可以一起创建和确认计划。<RouterLink to="/me" class="link">查看邀请码</RouterLink></div>
+        <div><strong>还差成员加入</strong> · 至少两名成员才能创建和确认计划。<RouterLink :to="`/s/${store.spaceId}/settings`" class="link">空间管理</RouterLink></div>
       </div>
 
       <template v-if="data.items.length === 0">
         <div class="empty-state plan-empty">
           <div class="empty-icon"><Icon name="calendar" :size="26" /></div>
           <h3>还没有写下第一份计划</h3>
-          <p>可以先在探索页找到共同兴趣，也可以直接新建一份计划。分工、活动、边界都由你们一起商量，双方分别确认同一版后才会显示「计划已商定」。</p>
+          <p>可以先在探索页找到共同兴趣，也可以直接新建一份计划。选择参与者，商量分工、活动、边界；所有参与者确认同一版后才会显示「计划已商定」。</p>
           <RouterLink v-if="canCreate" to="/plans/new" class="btn btn-primary btn-sm"><Icon name="plus" :size="16" /> 新建第一份计划</RouterLink>
         </div>
       </template>

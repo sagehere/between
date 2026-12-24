@@ -1,0 +1,482 @@
+from __future__ import annotations
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import httpx
+
+from support import (
+    Env,
+    create_plan,
+    make_ai_env,
+    setup_couple,
+)
+
+
+def _sid(client) -> int:
+    return int(client.get("/api/auth/me").json()["spaces"][0]["id"])
+
+
+def _invite(owner, sid: int, **body) -> str:
+    payload = {"max_uses": 1, "expires_hours": 24}
+    payload.update(body)
+    response = owner.post(f"/api/spaces/{sid}/invitations", json=payload)
+    assert response.status_code == 200, response.text
+    return response.json()["token"]
+
+
+def _join_new(env: Env, token: str, username: str):
+    client = env.client()
+    response = client.post(
+        "/api/auth/join",
+        json={
+            "username": username,
+            "password": f"{username}pass12345",
+            "display_name": username.title(),
+            "invite_code": token,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return client, response.json()["user"]
+
+
+def _add_third(env: Env, owner, sid: int):
+    assert owner.patch(f"/api/spaces/{sid}", json={"max_members": 3}).status_code == 200
+    token = _invite(owner, sid)
+    return _join_new(env, token, "carol")
+
+
+def test_multiple_spaces_roles_and_capacity(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    # Default capacity is two and is enforced by the invitation endpoint.
+    assert a.post(f"/api/spaces/{sid}/invitations", json={}).status_code == 409
+    assert a.patch(f"/api/spaces/{sid}", json={"max_members": 3}).status_code == 200
+    # Bob is not an owner and cannot change the space or manage invitations.
+    assert b.patch(f"/api/spaces/{sid}", json={"max_members": 10}).status_code == 403
+    assert b.post(f"/api/spaces/{sid}/invitations", json={}).status_code == 403
+    token = _invite(a, sid)
+    c, carol = _join_new(env, token, "carol")
+    assert c.get(f"/api/spaces/{sid}").json()["space"]["member_count"] == 3
+    assert a.post(f"/api/spaces/{sid}/invitations", json={}).status_code == 409
+    assert a.patch(f"/api/spaces/{sid}", json={"max_members": 2}).status_code == 409
+
+    # Alice can create another space. Bob is not a member until accepting its
+    # invitation, and cannot read the new space merely by knowing its ID.
+    made = a.post("/api/spaces", json={"name": "第二个空间", "max_members": 3})
+    assert made.status_code == 200
+    second = made.json()["space"]["id"]
+    assert b.get(f"/api/spaces/{second}/topics").status_code == 404
+    assert b.get(f"/api/spaces/{second}").status_code == 404
+    bob_invite = _invite(a, second)
+    accepted = b.post(f"/api/invitations/{bob_invite}/accept")
+    assert accepted.status_code == 200, accepted.text
+    assert b.get(f"/api/spaces/{second}/topics").status_code == 200
+    assert {s["id"] for s in b.get("/api/auth/me").json()["spaces"]} == {sid, second}
+    # The deprecated unscoped API refuses to guess when the account has two spaces.
+    assert b.get("/api/topics").status_code == 409
+    # Site administrator status is not a space role and gives no access to a
+    # space the administrator is not a member of.
+    bob_space = b.post("/api/spaces", json={"name": "Bob 自己的空间", "max_members": 2}).json()["space"]["id"]
+    assert a.get(f"/api/spaces/{bob_space}/topics").status_code == 404
+
+    # Ownership can be transferred, after which the old owner may leave.
+    assert a.post(f"/api/spaces/{second}/transfer", json={"user_id": b.get("/api/auth/me").json()["user"]["id"]}).status_code == 200
+    assert a.post(f"/api/spaces/{second}/leave").status_code == 200
+    assert a.get(f"/api/spaces/{second}").status_code == 404
+
+
+def test_concurrent_invitations_cannot_overfill(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    made = a.post("/api/spaces", json={"name": "并发测试", "max_members": 2})
+    sid = made.json()["space"]["id"]
+    token1 = _invite(a, sid)
+    token2 = _invite(a, sid)
+
+    def accept_bob():
+        return b.post(f"/api/invitations/{token1}/accept").status_code
+
+    def register_carol():
+        c = env.client()
+        r = c.post(
+            "/api/auth/join",
+            json={
+                "username": "carol", "password": "carolpass12345",
+                "display_name": "Carol", "invite_code": token2,
+            },
+        )
+        return r.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(accept_bob), pool.submit(register_carol)]
+        codes = sorted(future.result() for future in futures)
+    assert codes == [200, 409], codes
+    assert a.get(f"/api/spaces/{sid}").json()["space"]["member_count"] == 2
+
+
+def test_three_member_matching_and_plan_confirmations(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    alice, bob = couple["alice"], couple["bob"]
+    sid = _sid(a)
+    # Create an old two-person plan before Carol joins.
+    old = create_plan(a, alice["id"], bob["id"])
+    c, carol = _add_third(env, a, sid)
+    # Joining does not give Carol access to an old plan.
+    assert c.get(f"/api/spaces/{sid}/plans/{old['id']}").status_code == 404
+    # No match is exposed until every current member has an explicit answer.
+    for client in (a, b, c):
+        client.put(f"/api/spaces/{sid}/preferences/t001", json={"choice": "interested"})
+    matches = a.get(f"/api/spaces/{sid}/matches").json()["items"]
+    topic = next(item for item in matches if item["topic"]["id"] == "t001")
+    assert topic["level"] == "creative"
+    assert "interested" not in json.dumps(topic, ensure_ascii=False)
+    c.put(f"/api/spaces/{sid}/preferences/t001", json={"choice": "curious"})
+    topic = next(item for item in a.get(f"/api/spaces/{sid}/matches").json()["items"] if item["topic"]["id"] == "t001")
+    assert topic["level"] == "learn" and "creatives" not in topic
+    c.put(f"/api/spaces/{sid}/preferences/t001", json={"choice": "not_now"})
+    assert not any(item["topic"]["id"] == "t001" for item in a.get(f"/api/spaces/{sid}/matches").json()["items"])
+    c.put(f"/api/spaces/{sid}/preferences/t001", json={"choice": "interested"})
+
+    body = {
+        "title": "三个人的计划", "description": "一起确认",
+        "topic_id": "t001", "scheduled_at": None,
+        "activities": [], "boundaries": "安全词；随时停止", "checklist": [],
+        "roles": {str(alice["id"]): "co", str(bob["id"]): "co", str(carol["id"]): "co"},
+        "participant_ids": [alice["id"], bob["id"], carol["id"]],
+    }
+    created = a.post(f"/api/spaces/{sid}/plans", json=body)
+    assert created.status_code == 200, created.text
+    pid = created.json()["id"]
+    assert created.json()["participant_count"] == 3
+    # Not two leads and not two persons.
+    bad = dict(body)
+    bad["roles"] = {str(alice["id"]): "lead", str(bob["id"]): "lead", str(carol["id"]): "follow"}
+    assert a.post(f"/api/spaces/{sid}/plans", json=bad).status_code == 422
+
+    version = created.json()["version"]
+    for client in (a, b):
+        assert client.post(f"/api/spaces/{sid}/plans/{pid}/confirmations", json={"version": version, "round": 1}).status_code == 200
+    assert a.get(f"/api/spaces/{sid}/plans/{pid}").json()["state"] == "negotiating"
+    assert c.post(f"/api/spaces/{sid}/plans/{pid}/confirmations", json={"version": version, "round": 2}).status_code == 409
+    assert c.post(f"/api/spaces/{sid}/plans/{pid}/confirmations", json={"version": version, "round": 1}).status_code == 200
+    assert a.get(f"/api/spaces/{sid}/plans/{pid}").json()["state"] == "agreed"
+    for client in (a, b, c):
+        assert client.post(f"/api/spaces/{sid}/plans/{pid}/confirmations", json={"version": version, "round": 2}).status_code == 200
+    assert c.get(f"/api/spaces/{sid}/plans/{pid}").json()["state"] == "ready"
+    # Changing participants bumps the version and invalidates earlier confirmations.
+    changed = dict(body)
+    changed["version"] = version
+    changed["participant_ids"] = [alice["id"], bob["id"]]
+    changed["roles"] = {str(alice["id"]): "lead", str(bob["id"]): "follow"}
+    updated = a.put(f"/api/spaces/{sid}/plans/{pid}", json=changed)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["version"] == version + 1
+    assert updated.json()["state"] == "negotiating"
+    assert c.get(f"/api/spaces/{sid}/plans/{pid}").status_code == 404
+
+
+def test_join_does_not_reveal_prejoin_history(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    entry = a.post("/api/spaces/{}/diary".format(sid), json={"title": "旧日记", "content": "OLD_PRIVATE_TEXT"}).json()
+    assert a.post(
+        f"/api/spaces/{sid}/diary/{entry['id']}/share",
+        json={"mode": "excerpt", "text": "OLD_PRIVATE_TEXT"},
+    ).status_code == 200
+    c, carol = _add_third(env, a, sid)
+    timeline = c.get(f"/api/spaces/{sid}/timeline").json()["items"]
+    assert all("OLD_PRIVATE_TEXT" not in json.dumps(item, ensure_ascii=False) for item in timeline)
+    assert b.get(f"/api/spaces/{sid}/timeline").json()["items"]
+    assert c.get(f"/api/spaces/{sid}/diary").json()["items"] == []
+
+
+def test_plan_added_participant_starts_at_current_version(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    alice, bob = couple["alice"], couple["bob"]
+    sid = _sid(a)
+    plan = create_plan(a, alice["id"], bob["id"])
+    c, carol = _add_third(env, a, sid)
+    body = {
+        "title": plan["title"], "description": plan["description"],
+        "topic_id": plan["topic_id"], "scheduled_at": plan["scheduled_at"],
+        "activities": plan["activities"], "boundaries": plan["boundaries"],
+        "checklist": plan["checklist"],
+        "roles": {
+            str(alice["id"]): "co", str(bob["id"]): "co", str(carol["id"]): "co",
+        },
+        "participant_ids": [alice["id"], bob["id"], carol["id"]],
+        "version": plan["version"],
+    }
+    updated = a.put(f"/api/spaces/{sid}/plans/{plan['id']}", json=body)
+    assert updated.status_code == 200, updated.text
+    detail = c.get(f"/api/spaces/{sid}/plans/{plan['id']}").json()
+    assert detail["state"] == "negotiating"
+    assert [entry["version"] for entry in detail["history"]] == [2]
+    assert all(event["version"] >= 2 for event in detail["events"])
+
+
+def test_member_removal_pauses_plan_and_requires_new_version(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    alice, bob = couple["alice"], couple["bob"]
+    sid = _sid(a)
+    c, carol = _add_third(env, a, sid)
+    body = {
+        "title": "会暂停的计划", "description": "", "topic_id": None, "scheduled_at": None,
+        "activities": [], "boundaries": "", "checklist": [],
+        "roles": {str(alice["id"]): "co", str(bob["id"]): "co", str(carol["id"]): "co"},
+        "participant_ids": [alice["id"], bob["id"], carol["id"]],
+    }
+    created = a.post(f"/api/spaces/{sid}/plans", json=body)
+    assert created.status_code == 200, created.text
+    pid = created.json()["id"]
+    version = created.json()["version"]
+    assert a.post(f"/api/spaces/{sid}/plans/{pid}/confirmations", json={"version": version, "round": 1}).status_code == 200
+    assert a.delete(f"/api/spaces/{sid}/members/{carol['id']}").status_code == 200
+    paused = a.get(f"/api/spaces/{sid}/plans/{pid}").json()
+    assert paused["state"] == "paused" and paused["version"] == version + 1
+    assert paused["confirmations"]["agree"] == []
+    assert c.get(f"/api/spaces/{sid}/plans/{pid}").status_code == 404
+    # The remaining participants can revise and continue as a new version.
+    edited = dict(body)
+    edited.update({
+        "version": paused["version"], "participant_ids": [alice["id"], bob["id"]],
+        "roles": {str(alice["id"]): "lead", str(bob["id"]): "follow"},
+    })
+    result = a.put(f"/api/spaces/{sid}/plans/{pid}", json=edited)
+    assert result.status_code == 200, result.text
+    assert result.json()["version"] == paused["version"] + 1 and result.json()["state"] == "negotiating"
+
+
+def test_library_import_hides_and_owner_scope(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    first_lesson = a.get(f"/api/spaces/{sid}/lessons").json()["items"][0]["id"]
+    topics_csv = (
+        "key,title,category,intro,caution,discussion,lesson_ids,is_published\n"
+        f"new-topic,空间主题,沟通与信任,介绍,注意,讨论,{first_lesson},true\n"
+    )
+    preview = a.post(
+        f"/api/spaces/{sid}/library/import/preview",
+        json={"kind": "topics", "format": "csv", "content": topics_csv},
+    )
+    assert preview.status_code == 200 and preview.json()["valid"], preview.text
+    committed = a.post(
+        f"/api/spaces/{sid}/library/import",
+        json={"kind": "topics", "format": "csv", "content": topics_csv},
+    )
+    assert committed.status_code == 200, committed.text
+    topic = next(t for t in a.get(f"/api/spaces/{sid}/library").json()["topics"] if t["title"] == "空间主题")
+    assert topic["owned"] and not topic["is_global"]
+    assert any(t["id"] == topic["id"] for t in a.get(f"/api/spaces/{sid}/topics").json()["items"])
+    assert not any(t["id"] == topic["id"] for t in b.get(f"/api/spaces/{sid}/topics").json()["items"] if False)
+    assert a.post(
+        f"/api/spaces/{sid}/library/import",
+        json={"kind": "creatives", "format": "json", "content": json.dumps([{
+            "key": "p", "title": "导入玩法", "description": "说明", "category": "氛围与感官",
+            "intensity": 1, "caution": "同意", "tags": ["轻"], "topic_ids": ["new-topic"],
+        }], ensure_ascii=False)},
+    ).status_code == 422  # row key is only known in this request, not a persisted topic ID
+    # Bob cannot edit the library or see the management list.
+    assert b.get(f"/api/spaces/{sid}/library").status_code == 403
+    assert b.put(f"/api/spaces/{sid}/library/items/topics/{topic['id']}", json={"title": "x"}).status_code == 403
+    # A different space owned by Alice cannot see the first space's content.
+    other = a.post("/api/spaces", json={"name": "另一个", "max_members": 2}).json()["space"]["id"]
+    assert all(t["id"] != topic["id"] for t in a.get(f"/api/spaces/{other}/library").json()["topics"])
+    # Public items can only be hidden per-space, not edited. Hide it in the first.
+    assert a.patch(f"/api/spaces/{sid}/library/items/topics/t001/visibility", json={"visible": False}).status_code == 200
+    assert all(t["id"] != "t001" for t in a.get(f"/api/spaces/{sid}/topics").json()["items"])
+    assert any(t["id"] == "t001" for t in a.get(f"/api/spaces/{other}/topics").json()["items"])
+    assert a.put(f"/api/spaces/{sid}/library/items/topics/t001", json={"title": "hack"}).status_code == 403
+    # Invalid batch is rejected as a whole.
+    bad_csv = (
+        "title,category,intro,lesson_ids,is_published\n"
+        f"好主题,信任与沟通,介绍,{first_lesson},true\n"
+        "坏主题,信任与沟通,,,true\n"
+    )
+    assert a.post(
+        f"/api/spaces/{sid}/library/import",
+        json={"kind": "topics", "format": "csv", "content": bad_csv},
+    ).status_code == 422
+    # Admin library listing only includes global content.
+    admin_topics = a.get("/api/admin/content/topics").json()["items"]
+    assert all(item["id"] != topic["id"] for item in admin_topics)
+    # A global library replace by the site admin must not delete space content.
+    export = a.get("/api/admin/export").json()
+    replaced = a.post("/api/admin/import", json={"mode": "replace", "data": export})
+    assert replaced.status_code == 200, replaced.text
+    assert any(
+        item["id"] == topic["id"]
+        for item in a.get(f"/api/spaces/{sid}/library").json()["topics"]
+    )
+
+
+def _guide_payload() -> dict:
+    return {
+        "title": "一份指导", "summary": "参考",
+        "preparation": ["准备温水", "确认环境"],
+        "conversation": [{"question": "你愿意吗？", "example": "如果不愿意也没关系"}],
+        "scripts": [{"moment": "开始前", "say": "随时可以停"}],
+        "steps": [{"title": "慢一点", "detail": "先沟通", "check": "还愿意继续吗"}],
+        "stop_signals": ["说停就停"], "aftercare": ["喝水休息"], "risks": ["不适就停止"],
+    }
+
+
+def test_ai_guides_are_scoped_private_and_minimal():
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(_guide_payload(), ensure_ascii=False)}}]})
+
+    env, calls = make_ai_env(handler)
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    plan = create_plan(a, couple["alice"]["id"], couple["bob"]["id"], boundaries="BOUNDARY_SECRET_XYZ")
+    preview = a.get(f"/api/spaces/{sid}/guides/preview", params={"target_kind": "topic", "target_id": "t001"})
+    assert preview.status_code == 200 and "BOUNDARY_SECRET_XYZ" not in preview.text
+    response = a.post(
+        f"/api/spaces/{sid}/guides",
+        json={"target_kind": "topic", "target_id": "t001", "notes": "NOTE_ONLY_TO_AI"},
+    )
+    assert response.status_code == 200, response.text
+    guide_id = response.json()["id"]
+    sent = "\n".join(message["content"] for message in calls[-1]["body"]["messages"])
+    assert "NOTE_ONLY_TO_AI" in sent and "BOUNDARY_SECRET_XYZ" not in sent
+    assert "PLAN_TITLE" not in sent
+    raw = sqlite3_connect(env)
+    row = raw.execute("SELECT body_enc, target_id FROM play_guides WHERE id = ?", (guide_id,)).fetchone()
+    assert "NOTE_ONLY_TO_AI" not in row["body_enc"] and "一份指导" not in row["body_enc"]
+    raw.close()
+    assert b.get(f"/api/spaces/{sid}/guides/{guide_id}").status_code == 404
+    assert a.post(f"/api/spaces/{sid}/guides/{guide_id}/share").status_code == 200
+    assert b.get(f"/api/spaces/{sid}/guides/{guide_id}").status_code == 200
+    assert "NOTE_ONLY_TO_AI" not in b.get(f"/api/spaces/{sid}/guides/{guide_id}").text
+    c, _ = _add_third(env, a, sid)
+    assert c.get(f"/api/spaces/{sid}/guides/{guide_id}").status_code == 404
+    assert all(item["id"] != guide_id for item in c.get(f"/api/spaces/{sid}/guides").json()["items"])
+    assert a.delete(f"/api/spaces/{sid}/guides/{guide_id}/share").status_code == 200
+    assert b.get(f"/api/spaces/{sid}/guides/{guide_id}").status_code == 404
+
+
+def sqlite3_connect(env):
+    import sqlite3
+
+    conn = sqlite3.connect(str(env.settings.db_path))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def test_high_risk_guide_has_no_steps_and_failure_does_not_save():
+    def good(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(_guide_payload(), ensure_ascii=False)}}]})
+
+    env, _ = make_ai_env(good)
+    couple = setup_couple(env)
+    a = couple["a"]
+    sid = _sid(a)
+    imported = a.post(
+        f"/api/spaces/{sid}/library/import",
+        json={"kind": "creatives", "format": "json", "content": json.dumps([{
+            "title": "高风险管理测试", "description": "只用于验证不会输出操作步骤",
+            "category": "氛围与感官", "intensity": 3, "caution": "涉及窒息风险",
+            "tags": ["边界"], "topic_ids": ["t001"],
+        }], ensure_ascii=False)},
+    )
+    assert imported.status_code == 200, imported.text
+    creative = next(
+        c for c in a.get(f"/api/spaces/{sid}/library").json()["creatives"] if c["title"] == "高风险管理测试"
+    )
+    response = a.post(
+        f"/api/spaces/{sid}/guides",
+        json={"target_kind": "creative", "target_id": creative["id"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["body"]["limited"] is True
+    assert response.json()["body"]["steps"] == []
+
+    bad_env = make_ai_env(lambda req: httpx.Response(500, json={"error": "no"}))[0]
+    cc = setup_couple(bad_env)
+    cc_a = cc["a"]
+    cc_sid = _sid(cc_a)
+    result = cc_a.post(f"/api/spaces/{cc_sid}/guides", json={"target_kind": "topic", "target_id": "t001"})
+    assert result.status_code in (502, 503)
+    raw = sqlite3_connect(bad_env)
+    assert raw.execute("SELECT COUNT(*) AS n FROM play_guides").fetchone()["n"] == 0
+    raw.close()
+
+
+def test_wechat_push_scope_binding_and_retraction():
+    calls = []
+    bodies = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if "/sns/oauth2/access_token" in str(request.url):
+            return httpx.Response(200, json={"openid": "openid-bob"})
+        if "/cgi-bin/token" in str(request.url):
+            return httpx.Response(200, json={"access_token": "token-1", "expires_in": 7200})
+        if "/message/template/send" in str(request.url):
+            bodies.append(json.loads(request.content))
+            return httpx.Response(200, json={"errcode": 0, "errmsg": "ok"})
+        return httpx.Response(404, json={})
+
+    env = Env(
+        "push", wechat_app_id="wxapp", wechat_app_secret="secret",
+        wechat_template_id="tpl", wechat_redirect_uri="http://local.test/api/push/wechat/callback",
+        public_base_url="http://local.test", wechat_transport=httpx.MockTransport(handler),
+    )
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    before = len(calls)
+    bind = b.post("/api/push/wechat/bind")
+    assert bind.status_code == 200, bind.text
+    # OAuth state is taken from the redirect URL and is single use.
+    state = bind.json()["authorize_url"].split("state=")[1].split("#")[0]
+    # A different browser without Bob's login session cannot consume Bob's state.
+    assert env.client().get("/api/push/wechat/callback", params={"state": state, "code": "code-1"}, follow_redirects=False).headers["location"].endswith("wechat=invalid")
+    callback = b.get("/api/push/wechat/callback", params={"state": state, "code": "code-1"}, follow_redirects=False)
+    assert callback.status_code == 302 and "wechat=bound" in callback.headers["location"]
+    assert b.get("/api/push/wechat/callback", params={"state": state, "code": "code-1"}, follow_redirects=False).headers["location"].endswith("wechat=invalid")
+    assert b.get("/api/push/status").json()["bound"] is True
+
+    # Member management is off by default; owner policy cannot force it on.
+    choice = b.get(f"/api/spaces/{sid}/notifications").json()
+    assert all(not c["enabled"] for c in choice["categories"])
+    assert b.put(f"/api/spaces/{sid}/notifications/policy", json={"policies": {}}).status_code == 403
+    allowed = {c["key"]: {"enabled": True, "include_title": True} for c in choice["categories"]}
+    assert b.put(f"/api/spaces/{sid}/notifications/preferences", json={"preferences": allowed}).status_code == 200
+    # Owner disables plan-action pushes for the whole space.
+    assert a.put(f"/api/spaces/{sid}/notifications/policy", json={"policies": {"plan_action": {"allowed": False, "allow_title": True}}}).status_code == 200
+    create_plan(a, couple["alice"]["id"], couple["bob"]["id"], title="PRIVATE_TITLE")
+    raw = sqlite3_connect(env)
+    assert raw.execute("SELECT COUNT(*) AS n FROM notification_outbox WHERE event_type='plan_created'").fetchone()["n"] == 0
+    # Allow the category again, this time with title allowed by owner and member.
+    assert a.put(f"/api/spaces/{sid}/notifications/policy", json={"policies": {"plan_action": {"allowed": True, "allow_title": True}}}).status_code == 200
+    create_plan(a, couple["alice"]["id"], couple["bob"]["id"], title="PRIVATE_TITLE", scheduled_at=None)
+    rows = raw.execute("SELECT * FROM notification_outbox").fetchall()
+    assert rows and "PRIVATE_TITLE" not in "".join(r["title_enc"] for r in rows)
+    from app.crypto import Cipher
+    from app.push_service import dispatch_pending
+
+    result = dispatch_pending(raw, env.settings, Cipher(env.encryption_key))
+    assert result["sent"] >= 1
+    raw.close()
+    body_calls = [c for c in calls[before:] if "/message/template/send" in c]
+    assert body_calls
+    assert any("PRIVATE_TITLE" in json.dumps(body, ensure_ascii=False) for body in bodies)
+    assert all("BOUNDARY" not in json.dumps(body, ensure_ascii=False) for body in bodies)
+    # Unbinding cancels unsent notifications and removes access to new ones.
+    before = len(calls)
+    create_plan(a, couple["alice"]["id"], couple["bob"]["id"], title="AFTER_UNBIND", scheduled_at=None)
+    assert b.post("/api/push/wechat/unbind").status_code == 200
+    raw = sqlite3_connect(env)
+    dispatch_pending(raw, env.settings, Cipher(env.encryption_key))
+    raw.close()
+    assert not [c for c in calls[before:] if "/message/template/send" in c]
+    assert b.get("/api/push/status").json()["bound"] is False

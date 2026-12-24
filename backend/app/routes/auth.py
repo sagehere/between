@@ -3,30 +3,37 @@ from __future__ import annotations
 import hmac
 import re
 import sqlite3
-from datetime import timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ..config import Settings
-from ..deps import get_current_user, get_db, get_settings, require_admin, space_members
+from ..deps import get_current_account, get_db, get_settings
 from ..security import (
     DUMMY_PASSWORD_HASH,
     clear_attempts,
     hash_password,
     hash_token,
     is_locked,
-    new_invite_code,
     new_session_token,
     record_failure,
     session_expiry,
     validate_password,
     verify_password,
 )
-from ..utc import now_iso, now_utc, to_iso
+from ..spaces_service import (
+    active_membership,
+    create_invitation,
+    find_invitation,
+    list_spaces,
+    member_count,
+    redeem_invitation,
+    space_payload,
+)
+from ..utc import now_iso
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
-space_router = APIRouter(prefix="/api/space", tags=["space"])
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-\u4e00-\u9fff]{2,32}$")
 
@@ -73,33 +80,14 @@ def _password_or_422(password: str) -> str:
     return password
 
 
-def public_user(row: sqlite3.Row) -> dict:
+def public_user(row: sqlite3.Row | dict) -> dict:
     return {
         "id": row["id"],
         "username": row["username"],
         "display_name": row["display_name"],
         "is_admin": bool(row["is_admin"]),
-        "space_id": row["space_id"],
         "created_at": row["created_at"],
     }
-
-
-def _space_payload(db: sqlite3.Connection, space_id: int, user: sqlite3.Row) -> dict:
-    space = db.execute("SELECT * FROM spaces WHERE id = ?", (space_id,)).fetchone()
-    members = space_members(db, space_id)
-    payload = {
-        "id": space["id"],
-        "name": space["name"],
-        "member_count": len(members),
-        "full": len(members) >= 2,
-        "members": [
-            {"id": m["id"], "display_name": m["display_name"], "is_admin": bool(m["is_admin"])}
-            for m in members
-        ],
-    }
-    if user["is_admin"] and len(members) < 2:
-        payload["invite_code"] = space["invite_code"]
-    return payload
 
 
 def _set_session(
@@ -110,7 +98,6 @@ def _set_session(
         "INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)",
         (hash_token(token), user_id, session_expiry(settings.session_days), now_iso()),
     )
-    # Housekeeping: remove expired sessions lazily.
     db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now_iso(),))
     db.commit()
     response.set_cookie(
@@ -124,23 +111,42 @@ def _set_session(
     )
 
 
+def _session_response(
+    db: sqlite3.Connection, user_id: int, user: sqlite3.Row | dict, **extra: Any
+) -> dict:
+    data = {"user": public_user(user), "spaces": list_spaces(db, user_id)}
+    data.update(extra)
+    return data
+
+
 @router.get("/status")
-def setup_status(db: sqlite3.Connection = Depends(get_db), settings: Settings = Depends(get_settings)) -> dict:
+def setup_status(
+    db: sqlite3.Connection = Depends(get_db), settings: Settings = Depends(get_settings)
+) -> dict:
     user_count = db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
-    space = db.execute("SELECT * FROM spaces ORDER BY id LIMIT 1").fetchone()
+    space = db.execute("SELECT id, max_members FROM spaces ORDER BY id LIMIT 1").fetchone()
     member_count = 0
     if space is not None:
-        member_count = db.execute("SELECT COUNT(*) AS n FROM users WHERE space_id = ?", (space["id"],)).fetchone()["n"]
+        member_count = db.execute(
+            "SELECT COUNT(*) AS n FROM space_memberships WHERE space_id = ? AND left_at IS NULL",
+            (space["id"],),
+        ).fetchone()["n"]
     return {
         "initialized": user_count > 0,
         "requires_setup_token": not user_count and bool(settings.setup_token or settings.cookie_secure),
-        "space_full": bool(space is not None and member_count >= 2),
+        # Deprecated single-space hints kept for older pages.
+        "space_full": bool(space is not None and member_count >= space["max_members"]),
         "member_count": member_count,
     }
 
 
 @router.post("/setup")
-def setup(body: SetupBody, request: Request, response: Response, db: sqlite3.Connection = Depends(get_db)) -> dict:
+def setup(
+    body: SetupBody,
+    request: Request,
+    response: Response,
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
     settings: Settings = request.app.state.settings
     db.execute("BEGIN IMMEDIATE")
     existing = db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
@@ -148,7 +154,9 @@ def setup(body: SetupBody, request: Request, response: Response, db: sqlite3.Con
         raise HTTPException(status_code=409, detail="网站已完成初始化，请直接登录或使用邀请码加入")
     if settings.cookie_secure and len(settings.setup_token) < 32:
         raise HTTPException(status_code=503, detail="请先在服务器配置至少 32 位随机初始化口令 APP_SETUP_TOKEN")
-    if settings.setup_token and not hmac.compare_digest(body.setup_token.encode(), settings.setup_token.encode()):
+    if settings.setup_token and not hmac.compare_digest(
+        body.setup_token.encode(), settings.setup_token.encode()
+    ):
         raise HTTPException(status_code=403, detail="初始化口令不正确")
     username = _clean_username(body.username)
     display_name = _clean_display_name(body.display_name)
@@ -157,58 +165,77 @@ def setup(body: SetupBody, request: Request, response: Response, db: sqlite3.Con
     ts = now_iso()
     try:
         cur = db.execute(
-            "INSERT INTO spaces(name, invite_code, created_at) VALUES (?,?,?)",
-            (space_name, new_invite_code(), ts),
+            "INSERT INTO users(username, display_name, password_hash, is_admin, created_at) VALUES (?,?,?,1,?)",
+            (username, display_name, hash_password(body.password), ts),
+        )
+        user_id = int(cur.lastrowid)
+        cur = db.execute(
+            "INSERT INTO spaces(name, owner_id, max_members, created_at, updated_at) VALUES (?,?,2,?,?)",
+            (space_name, user_id, ts, ts),
         )
         space_id = int(cur.lastrowid)
-        cur = db.execute(
-            "INSERT INTO users(space_id, username, display_name, password_hash, is_admin, created_at) VALUES (?,?,?,?,1,?)",
-            (space_id, username, display_name, hash_password(body.password), ts),
+        db.execute(
+            "INSERT INTO space_memberships(space_id, user_id, role, joined_at) VALUES (?,?,?,?)",
+            (space_id, user_id, "owner", ts),
+        )
+        _, invite_token = create_invitation(
+            db, space_id, user_id, max_uses=1, expires_hours=72
         )
     except sqlite3.IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="该用户名已被使用")
-    user_id = int(cur.lastrowid)
+    db.commit()
     _set_session(response, db, settings, user_id)
     user = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return {"user": public_user(user), "space": _space_payload(db, space_id, user)}
+    space = space_payload(db, space_id, user_id)
+    # Kept as a one-time onboarding convenience. New clients use the
+    # invitation endpoint instead of reading a persistent space code.
+    space["invite_code"] = invite_token
+    return _session_response(db, user_id, user, space=space)
 
 
 @router.post("/join")
-def join(body: JoinBody, request: Request, response: Response, db: sqlite3.Connection = Depends(get_db)) -> dict:
+def join(
+    body: JoinBody,
+    request: Request,
+    response: Response,
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    """Create an account from an invitation, for people not yet registered."""
     settings: Settings = request.app.state.settings
-    code = (body.invite_code or "").strip().upper()
-    db.execute("BEGIN IMMEDIATE")
-    space = db.execute("SELECT * FROM spaces WHERE UPPER(invite_code) = ?", (code,)).fetchone() if code else None
-    if space is None:
-        raise HTTPException(status_code=400, detail="邀请码不正确")
-    member_count = db.execute("SELECT COUNT(*) AS n FROM users WHERE space_id = ?", (space["id"],)).fetchone()["n"]
-    if member_count >= 2:
-        raise HTTPException(status_code=409, detail="这个空间已经有两个成员，无法再加入")
+    token = (body.invite_code or "").strip()
     username = _clean_username(body.username)
     display_name = _clean_display_name(body.display_name)
     _password_or_422(body.password)
-    ts = now_iso()
+    db.execute("BEGIN IMMEDIATE")
     try:
+        if find_invitation(db, token) is None:
+            raise HTTPException(status_code=400, detail="邀请码不正确")
         cur = db.execute(
-            "INSERT INTO users(space_id, username, display_name, password_hash, is_admin, created_at) VALUES (?,?,?,?,0,?)",
-            (space["id"], username, display_name, hash_password(body.password), ts),
+            "INSERT INTO users(username, display_name, password_hash, is_admin, created_at) VALUES (?,?,?,0,?)",
+            (username, display_name, hash_password(body.password), now_iso()),
         )
         user_id = int(cur.lastrowid)
-        if member_count + 1 >= 2:
-            # The invite is single-use: remove it as soon as the space is full.
-            db.execute("UPDATE spaces SET invite_code = NULL WHERE id = ?", (space["id"],))
+        space_id, _ = redeem_invitation(db, token, user_id)
         db.commit()
     except sqlite3.IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="该用户名已被使用")
+    except Exception:
+        db.rollback()
+        raise
     _set_session(response, db, settings, user_id)
     user = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return {"user": public_user(user), "space": _space_payload(db, space["id"], user)}
+    return _session_response(db, user_id, user, space=space_payload(db, space_id, user_id))
 
 
 @router.post("/login")
-def login(body: LoginBody, request: Request, response: Response, db: sqlite3.Connection = Depends(get_db)) -> dict:
+def login(
+    body: LoginBody,
+    request: Request,
+    response: Response,
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
     settings: Settings = request.app.state.settings
     username = (body.username or "").strip()
     key = "login:" + username.lower()
@@ -224,17 +251,21 @@ def login(body: LoginBody, request: Request, response: Response, db: sqlite3.Con
     ok = verify_password(body.password or "", password_hash)
     if row is None or not ok:
         record_failure(db, key, settings.login_max_failures, settings.login_lock_seconds)
-        remaining = settings.login_max_failures - (
-            db.execute("SELECT failures FROM login_attempts WHERE key = ?", (key,)).fetchone()["failures"] or 0
-        )
         raise HTTPException(status_code=401, detail="用户名或密码不正确")
     clear_attempts(db, key)
     _set_session(response, db, settings, row["id"])
-    return {"user": public_user(row), "space": _space_payload(db, row["space_id"], row)}
+    spaces = list_spaces(db, row["id"])
+    return _session_response(
+        db, row["id"], row, space=spaces[0] if spaces else None
+    )
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, db: sqlite3.Connection = Depends(get_db)) -> dict:
+def logout(
+    request: Request,
+    response: Response,
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
     settings: Settings = request.app.state.settings
     token = request.cookies.get(settings.cookie_name)
     if token:
@@ -245,18 +276,38 @@ def logout(request: Request, response: Response, db: sqlite3.Connection = Depend
 
 
 @router.get("/me")
-def me(user: sqlite3.Row = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db)) -> dict:
-    return {"user": public_user(user), "space": _space_payload(db, user["space_id"], user)}
+def me(
+    user: dict = Depends(get_current_account),
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    spaces = list_spaces(db, user["id"])
+    return {"user": public_user(user), "spaces": spaces, "space": spaces[0] if spaces else None}
 
 
 @router.post("/invite/rotate")
-def rotate_invite(
-    admin: sqlite3.Row = Depends(require_admin), db: sqlite3.Connection = Depends(get_db)
+def rotate_invite_compat(
+    account: dict = Depends(get_current_account),
+    db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    count = db.execute("SELECT COUNT(*) AS n FROM users WHERE space_id = ?", (admin["space_id"],)).fetchone()["n"]
-    if count >= 2:
-        raise HTTPException(status_code=409, detail="空间已满，不再需要邀请码")
-    code = new_invite_code()
-    db.execute("UPDATE spaces SET invite_code = ? WHERE id = ?", (code, admin["space_id"]))
+    """Deprecated unscoped helper kept for the old single-space page."""
+    rows = db.execute(
+        "SELECT space_id FROM space_memberships WHERE user_id = ? AND left_at IS NULL",
+        (account["id"],),
+    ).fetchall()
+    if len(rows) != 1:
+        raise HTTPException(status_code=409, detail="请使用空间管理页创建邀请")
+    space_id = int(rows[0]["space_id"])
+    membership = active_membership(db, space_id, int(account["id"]))
+    if membership is None or membership["role"] != "owner":
+        raise HTTPException(status_code=403, detail="需要空间所有者权限")
+    space = db.execute("SELECT max_members FROM spaces WHERE id = ?", (space_id,)).fetchone()
+    if member_count(db, space_id) >= space["max_members"]:
+        raise HTTPException(status_code=409, detail="空间人数已满，不再需要邀请")
+    db.execute(
+        "UPDATE space_invitations SET revoked_at = COALESCE(revoked_at, ?) "
+        "WHERE space_id = ? AND revoked_at IS NULL",
+        (now_iso(), space_id),
+    )
+    row, token = create_invitation(db, space_id, int(account["id"]), max_uses=1, expires_hours=72)
     db.commit()
-    return {"invite_code": code}
+    return {"invite_code": token, "invitation": {"id": row["id"], "expires_at": row["expires_at"]}}

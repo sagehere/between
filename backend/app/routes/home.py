@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from ..config import Settings
 from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db, get_settings
+from ..library import visible_topic_rows
 from ..matching import compute_matches
 from ..services import (
     STATE_LABELS,
@@ -15,10 +16,11 @@ from ..services import (
     get_roles,
     members_of,
     plan_state,
+    state_label_for,
 )
 from ..utc import local_now, now_utc, parse_dt
 
-router = APIRouter(prefix="/api/home", tags=["home"])
+router = APIRouter(prefix="/home", tags=["home"])
 
 WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"]
 
@@ -50,10 +52,17 @@ def home(
     local = local_now(settings.timezone)
     greeting, subtitle = _greeting(local.hour)
     members = members_of(db, user["space_id"])
-    partner = next((m for m in members if m["id"] != uid), None)
+    others = [m for m in members if m["id"] != uid]
+    other_word = "伴侣" if len(members) == 2 else "其他参与者"
     cards: list[dict] = []
 
-    plans = db.execute("SELECT * FROM plans WHERE space_id = ?", (user["space_id"],)).fetchall()
+    plans = db.execute(
+        """
+        SELECT p.* FROM plans p JOIN plan_participants pp ON pp.plan_id = p.id
+        WHERE p.space_id = ? AND pp.user_id = ? AND pp.left_at IS NULL
+        """,
+        (user["space_id"], uid),
+    ).fetchall()
     for plan in plans:
         lifecycle = plan["lifecycle"]
         if lifecycle not in ("active", "paused"):
@@ -78,7 +87,7 @@ def home(
         if lifecycle == "paused":
             priority = 88
             action_label = "查看计划"
-            note = "计划已暂停，任何一方都可以决定是否恢复；恢复后需要重新进行开始前确认。"
+            note = "计划已暂停，任何参与者都可以决定是否恢复；恢复后需要重新进行开始前确认。"
             needed = False
         elif state == "in_progress":
             priority = 120
@@ -88,7 +97,11 @@ def home(
         elif state == "ready":
             priority = 108 + urgency
             action_label = "查看计划"
-            note = "你已完成开始前再次确认，可以随时撤回；只有双方都确认后才会显示「双方当前愿意开始」。"
+            note = (
+                "你已完成开始前再次确认，可以随时撤回；只有双方都确认后才会显示「双方当前愿意开始」。"
+                if len(members) == 2
+                else "你已完成开始前再次确认，可以随时撤回；只有其他参与者都确认后才会显示「所有参与者当前愿意开始」。"
+            )
             needed = False
         elif state == "agreed":
             if uid not in rounds[2]:
@@ -99,22 +112,25 @@ def home(
             else:
                 priority = 70 + urgency
                 action_label = "查看计划"
-                note = "你已确认此刻愿意开始，正在等待伴侣做出自己的决定。"
+                note = f"你已确认此刻愿意开始，正在等待{other_word}做出自己的决定。"
                 needed = False
         else:  # negotiating
             if uid not in rounds[1]:
                 priority = 100 + urgency
                 action_label = "确认分工与内容"
-                note = (
-                    "计划有新的版本，原有确认已失效，需要双方重新确认。"
-                    if plan["version"] > 1
-                    else "请查看分工、活动与边界，确认你同意的是这一版计划。"
-                )
+                if plan["version"] > 1:
+                    note = (
+                        "计划有新的版本，原有确认已失效，需要双方重新确认。"
+                        if len(members) == 2
+                        else "计划有新的版本，原有确认已失效，需要所有参与者重新确认。"
+                    )
+                else:
+                    note = "请查看分工、活动与边界，确认你同意的是这一版计划。"
                 needed = True
             else:
                 priority = 65 + urgency
                 action_label = "查看计划"
-                note = "你已确认这一版计划，正在等待伴侣确认。"
+                note = f"你已确认这一版计划，正在等待{other_word}确认。"
                 needed = False
         cards.append(
             {
@@ -124,14 +140,12 @@ def home(
                 "plan_id": plan["id"],
                 "title": title,
                 "state": state,
-                "state_label": ("等待双方重新确认" if plan["version"] > 1 else STATE_LABELS["negotiating"])
-                if state == "negotiating"
-                else STATE_LABELS[state],
+                "state_label": state_label_for(state, len(members), plan["version"]),
                 "version": plan["version"],
                 "scheduled_at": plan["scheduled_at"],
                 "reason": reason,
                 "my_role_label": {"lead": "主导方", "follow": "配合方", "co": "共同策划"}.get(my_role, ""),
-                "partner_name": partner["display_name"] if partner else None,
+                "partner_name": ("、".join(m["display_name"] for m in others) if others else None),
                 "action_label": action_label,
                 "note": note,
                 "can_start": state == "ready",
@@ -225,8 +239,17 @@ def home(
             }
         )
 
-    my_answered = db.execute("SELECT COUNT(*) AS n FROM preferences WHERE user_id = ?", (uid,)).fetchone()["n"]
-    total_topics = db.execute("SELECT COUNT(*) AS n FROM topics WHERE is_published = 1").fetchone()["n"]
+    visible_topics = visible_topic_rows(db, user["space_id"])
+    visible_ids = {row["id"] for row in visible_topics}
+    my_answered = sum(
+        1
+        for row in db.execute(
+            "SELECT topic_id FROM preferences WHERE user_id = ? AND space_id = ?",
+            (uid, user["space_id"]),
+        ).fetchall()
+        if row["topic_id"] in visible_ids
+    )
+    total_topics = len(visible_topics)
     if my_answered < total_topics:
         cards.append(
             {
@@ -246,7 +269,7 @@ def home(
                 "needed": False,
                 "title": "自由逛逛创意库",
                 "action_label": "打开创意库",
-                "note": "目前还没有双方匹配的主题。创意库可以自由浏览，看到创意不代表同意实践。",
+                "note": "目前还没有所有参与者都明确同意的匹配主题。创意库可以自由浏览，看到创意不代表同意实践。",
             }
         )
 
@@ -263,8 +286,9 @@ def home(
             "lessons_total": len(lessons),
             "matches_count": len(matches),
         },
-        "partner_name": partner["display_name"] if partner else None,
-        "partner_present": partner is not None,
+        "partner_name": ("、".join(m["display_name"] for m in others) if others else None),
+        "partner_present": bool(others),
+        "member_count": len(members),
         "ai_configured": settings.ai_configured,
     }
 

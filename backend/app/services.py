@@ -20,6 +20,24 @@ STATE_LABELS = {
     "ended": "已结束",
     "cancelled": "已取消",
 }
+MULTI_STATE_LABELS = {
+    "negotiating": "等待所有参与者确认",
+    "agreed": "计划已商定",
+    "ready": "所有参与者当前愿意开始",
+    "in_progress": "正在探索",
+    "paused": "计划已暂停",
+    "ended": "已结束",
+    "cancelled": "已取消",
+}
+
+
+def state_label_for(state: str, participant_count: int, version: int = 1) -> str:
+    if state == "negotiating":
+        if participant_count == 2:
+            return "等待双方重新确认" if version > 1 else STATE_LABELS["negotiating"]
+        return "等待所有参与者重新确认" if version > 1 else MULTI_STATE_LABELS["negotiating"]
+    labels = STATE_LABELS if participant_count == 2 else MULTI_STATE_LABELS
+    return labels.get(state, state)
 
 
 def jloads(value: str | None, fallback: Any = None) -> Any:
@@ -44,6 +62,8 @@ def serialize_topic(row: sqlite3.Row, include_lesson_detail: bool = False) -> di
         "is_builtin": bool(row["is_builtin"]),
         "ai_assisted": bool(row["ai_assisted"]),
         "sort_order": row["sort_order"],
+        "space_id": row["space_id"] if "space_id" in row.keys() else None,
+        "archived_at": row["archived_at"] if "archived_at" in row.keys() else None,
     }
 
 
@@ -90,6 +110,8 @@ def serialize_creative(row: sqlite3.Row) -> dict:
         "is_builtin": bool(row["is_builtin"]),
         "ai_assisted": bool(row["ai_assisted"]),
         "sort_order": row["sort_order"],
+        "space_id": row["space_id"] if "space_id" in row.keys() else None,
+        "archived_at": row["archived_at"] if "archived_at" in row.keys() else None,
     }
 
 
@@ -108,8 +130,13 @@ def serialize_template(row: sqlite3.Row) -> dict:
 def members_of(db: sqlite3.Connection, space_id: int) -> list[sqlite3.Row]:
     return list(
         db.execute(
-            "SELECT id, space_id, username, display_name, is_admin, created_at "
-            "FROM users WHERE space_id = ? ORDER BY id",
+            """
+            SELECT u.id, m.space_id, u.username, u.display_name, u.created_at,
+                   m.role, m.joined_at
+            FROM space_memberships m JOIN users u ON u.id = m.user_id
+            WHERE m.space_id = ? AND m.left_at IS NULL
+            ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, u.id
+            """,
             (space_id,),
         ).fetchall()
     )
@@ -146,23 +173,49 @@ def plan_state(db: sqlite3.Connection, plan: sqlite3.Row | dict) -> str:
     if plan["started_at"]:
         return "in_progress"
     rounds = get_current_confirmations(db, plan["id"], plan["version"])
-    ids = {row["id"] for row in members_of(db, plan["space_id"])}
-    if len(ids) == 2 and ids.issubset(rounds[2]):
+    ids = active_participant_ids(db, plan["id"])
+    if len(ids) >= 2 and ids.issubset(rounds[2]):
         return "ready"
-    if len(ids) == 2 and ids.issubset(rounds[1]):
+    if len(ids) >= 2 and ids.issubset(rounds[1]):
         return "agreed"
     return "negotiating"
 
 
 def role_combo_valid(roles: dict[int, str], ids: list[int]) -> bool:
-    if set(roles.keys()) != set(ids) or len(ids) != 2:
+    if set(roles.keys()) != set(ids) or len(ids) < 2:
         return False
     values = [roles[i] for i in ids]
     if any(v not in ROLE_LABELS for v in values):
         return False
-    if values.count("co") == 2:
+    if all(v == "co" for v in values):
         return True
-    return set(values) == {"lead", "follow"}
+    return values.count("lead") == 1 and values.count("follow") == len(values) - 1
+
+
+def active_participants(db: sqlite3.Connection, plan_id: str) -> list[sqlite3.Row]:
+    return list(
+        db.execute(
+            """
+            SELECT u.id, u.display_name, pp.joined_version, pp.joined_at
+            FROM plan_participants pp JOIN users u ON u.id = pp.user_id
+            WHERE pp.plan_id = ? AND pp.left_at IS NULL
+            ORDER BY u.id
+            """,
+            (plan_id,),
+        ).fetchall()
+    )
+
+
+def active_participant_ids(db: sqlite3.Connection, plan_id: str) -> set[int]:
+    return {int(row["id"]) for row in active_participants(db, plan_id)}
+
+
+def participant_joined_version(db: sqlite3.Connection, plan_id: str, user_id: int) -> int:
+    row = db.execute(
+        "SELECT joined_version FROM plan_participants WHERE plan_id = ? AND user_id = ? AND left_at IS NULL",
+        (plan_id, user_id),
+    ).fetchone()
+    return int(row["joined_version"]) if row else 1
 
 
 def plan_snapshot(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row | dict) -> dict:
@@ -175,6 +228,7 @@ def plan_snapshot(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row | di
         "topic_id": plan["topic_id"],
         "scheduled_at": plan["scheduled_at"],
         "roles": {str(uid): role for uid, role in get_roles(db, plan["id"]).items()},
+        "participant_ids": sorted(active_participant_ids(db, plan["id"])),
         "version": plan["version"],
     }
 
@@ -221,7 +275,7 @@ def new_plan_id() -> str:
 
 
 def serialize_plan_brief(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row, user_id: int) -> dict:
-    members = members_of(db, plan["space_id"])
+    members = active_participants(db, plan["id"])
     ids = [m["id"] for m in members]
     state = plan_state(db, plan)
     rounds = get_current_confirmations(db, plan["id"], plan["version"])
@@ -238,9 +292,7 @@ def serialize_plan_brief(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.R
         "scheduled_at": plan["scheduled_at"],
         "version": plan["version"],
         "state": state,
-        "state_label": ("等待双方重新确认" if plan["version"] > 1 else STATE_LABELS["negotiating"])
-        if state == "negotiating"
-        else STATE_LABELS[state],
+        "state_label": state_label_for(state, len(members), plan["version"]),
         "lifecycle": plan["lifecycle"],
         "started_at": plan["started_at"],
         "ended_at": plan["ended_at"],
@@ -253,6 +305,7 @@ def serialize_plan_brief(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.R
             {"id": m["id"], "display_name": m["display_name"], "role": roles.get(m["id"]), "role_label": ROLE_LABELS.get(roles.get(m["id"], ""), "")}
             for m in members
         ],
+        "participant_count": len(members),
         "my_role": roles.get(user_id),
         "my_role_label": ROLE_LABELS.get(roles.get(user_id, ""), ""),
         "my_confirmations": {"agree": user_id in rounds[1], "ready": user_id in rounds[2]},
@@ -260,7 +313,10 @@ def serialize_plan_brief(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.R
             "agree": any(uid in rounds[1] for uid in ids if uid != user_id),
             "ready": any(uid in rounds[2] for uid in ids if uid != user_id),
         },
-        "confirmations": {"agree": sorted(rounds[1]), "ready": sorted(rounds[2])},
+        "confirmations": {
+            "agree": sorted(uid for uid in rounds[1] if uid in ids),
+            "ready": sorted(uid for uid in rounds[2] if uid in ids),
+        },
         "my_review_status": review_row["status"] if review_row else None,
         "my_review_submitted": bool(review_row and review_row["status"] == "submitted"),
     }
@@ -270,6 +326,7 @@ def serialize_plan_brief(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.R
 def serialize_plan_detail(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row, user_id: int) -> dict:
     data = serialize_plan_brief(db, cipher, plan, user_id)
     snap = plan_snapshot(db, cipher, plan)
+    joined_version = participant_joined_version(db, plan["id"], user_id)
     data.update(
         {
             "title": snap["title"],
@@ -282,8 +339,8 @@ def serialize_plan_detail(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.
     # Version history: change flags and version numbers only.
     history = []
     for row in db.execute(
-        "SELECT version, change_flags, created_at, created_by FROM plan_versions WHERE plan_id = ? ORDER BY version",
-        (plan["id"],),
+        "SELECT version, change_flags, created_at, created_by FROM plan_versions WHERE plan_id = ? AND version >= ? ORDER BY version",
+        (plan["id"], joined_version),
     ).fetchall():
         history.append(
             {
@@ -303,14 +360,14 @@ def serialize_plan_detail(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.
             "meta": jloads(r["meta"], {}),
         }
         for r in db.execute(
-            "SELECT type, version, actor_id, created_at, meta FROM plan_events WHERE plan_id = ? ORDER BY id",
-            (plan["id"],),
+            "SELECT type, version, actor_id, created_at, meta FROM plan_events WHERE plan_id = ? AND version >= ? ORDER BY id",
+            (plan["id"], joined_version),
         ).fetchall()
     ]
     # Permissions and available actions for this viewer, so the UI can follow
     # server-enforced rules without guessing.
     state = data["state"]
-    member_count = len(members_of(db, plan["space_id"]))
+    member_count = len(active_participants(db, plan["id"]))
     data["can"] = {
         "edit": plan["lifecycle"] in ("active", "paused") and not plan["started_at"],
         "confirm_agree": plan["lifecycle"] == "active" and not plan["started_at"] and user_id not in get_current_confirmations(db, plan["id"], plan["version"])[1],
@@ -323,6 +380,6 @@ def serialize_plan_detail(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.
         "cancel": plan["lifecycle"] in ("active", "paused"),
         "end": state == "in_progress",
         "review": plan["lifecycle"] == "ended",
-        "complete_members": member_count == 2,
+        "complete_members": member_count >= 2,
     }
     return data

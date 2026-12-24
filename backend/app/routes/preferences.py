@@ -7,11 +7,12 @@ from pydantic import BaseModel
 
 from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db
+from ..library import get_visible_topic, visible_topic_rows
 from ..matching import CHOICE_LABELS, CHOICES, compute_matches
 from ..services import jloads
 from ..utc import now_iso
 
-router = APIRouter(prefix="/api", tags=["preferences"])
+router = APIRouter(tags=["preferences"])
 
 
 class ChoiceBody(BaseModel):
@@ -22,9 +23,14 @@ class RevisitBody(BaseModel):
     marked: bool
 
 
-def _own_choices(db: sqlite3.Connection, cipher: Cipher, user_id: int) -> dict[str, dict]:
+def _own_choices(
+    db: sqlite3.Connection, cipher: Cipher, user_id: int, space_id: int
+) -> dict[str, dict]:
     result: dict[str, dict] = {}
-    for row in db.execute("SELECT topic_id, choice_enc, updated_at FROM preferences WHERE user_id = ?", (user_id,)).fetchall():
+    for row in db.execute(
+        "SELECT topic_id, choice_enc, updated_at FROM preferences WHERE user_id = ? AND space_id = ?",
+        (user_id, space_id),
+    ).fetchall():
         result[row["topic_id"]] = {
             "choice": cipher.decrypt_text(row["choice_enc"]),
             "updated_at": row["updated_at"],
@@ -38,7 +44,7 @@ def my_preferences(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
-    choices = _own_choices(db, cipher, user["id"])
+    choices = _own_choices(db, cipher, user["id"], user["space_id"])
     items = [
         {
             "topic_id": tid,
@@ -61,12 +67,13 @@ def set_preference(
 ) -> dict:
     if body.choice not in CHOICES:
         raise HTTPException(status_code=422, detail="选择只能是 感兴趣 / 可以了解 / 暂不考虑 / 明确拒绝")
-    topic = db.execute("SELECT id FROM topics WHERE id = ? AND is_published = 1", (topic_id,)).fetchone()
+    topic = get_visible_topic(db, user["space_id"], topic_id)
     if topic is None:
         raise HTTPException(status_code=404, detail="主题不存在")
     ts = now_iso()
     existing = db.execute(
-        "SELECT choice_enc FROM preferences WHERE user_id = ? AND topic_id = ?", (user["id"], topic_id)
+        "SELECT choice_enc FROM preferences WHERE space_id = ? AND user_id = ? AND topic_id = ?",
+        (user["space_id"], user["id"], topic_id),
     ).fetchone()
     old_choice = cipher.decrypt_text(existing["choice_enc"]) if existing else None
     if old_choice == body.choice:
@@ -74,14 +81,14 @@ def set_preference(
     enc = cipher.encrypt_text(body.choice)
     db.execute(
         """
-        INSERT INTO preferences(user_id, topic_id, choice_enc, updated_at) VALUES (?,?,?,?)
-        ON CONFLICT(user_id, topic_id) DO UPDATE SET choice_enc = excluded.choice_enc, updated_at = excluded.updated_at
+        INSERT INTO preferences(space_id, user_id, topic_id, choice_enc, updated_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(space_id, user_id, topic_id) DO UPDATE SET choice_enc = excluded.choice_enc, updated_at = excluded.updated_at
         """,
-        (user["id"], topic_id, enc, ts),
+        (user["space_id"], user["id"], topic_id, enc, ts),
     )
     db.execute(
-        "INSERT INTO preference_history(user_id, topic_id, choice_enc, changed_at) VALUES (?,?,?,?)",
-        (user["id"], topic_id, enc, ts),
+        "INSERT INTO preference_history(space_id, user_id, topic_id, choice_enc, changed_at) VALUES (?,?,?,?,?)",
+        (user["space_id"], user["id"], topic_id, enc, ts),
     )
     db.commit()
     return {
@@ -104,9 +111,9 @@ def preference_history(
         """
         SELECT h.topic_id, h.choice_enc, h.changed_at, t.title, t.category
         FROM preference_history h JOIN topics t ON t.id = h.topic_id
-        WHERE h.user_id = ? ORDER BY h.changed_at DESC, h.id DESC
+        WHERE h.user_id = ? AND h.space_id = ? ORDER BY h.changed_at DESC, h.id DESC
         """,
-        (user["id"],),
+        (user["id"], user["space_id"]),
     ).fetchall()
     grouped: dict[str, dict] = {}
     for row in rows:
@@ -131,7 +138,8 @@ def matches(
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
     partner_count = db.execute(
-        "SELECT COUNT(*) AS n FROM users WHERE space_id = ? AND id != ?", (user["space_id"], user["id"])
+        "SELECT COUNT(*) AS n FROM space_memberships WHERE space_id = ? AND left_at IS NULL AND user_id != ?",
+        (user["space_id"], user["id"]),
     ).fetchone()["n"]
     items = compute_matches(db, cipher, user["space_id"])
     return {
@@ -148,7 +156,7 @@ def exploration_map(
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
     uid = user["id"]
-    prefs = _own_choices(db, cipher, uid)
+    prefs = _own_choices(db, cipher, uid, user["space_id"])
     completed = {
         r["lesson_id"]
         for r in db.execute(
@@ -159,13 +167,20 @@ def exploration_map(
     ended_topics = {
         r["topic_id"]
         for r in db.execute(
-            "SELECT DISTINCT topic_id FROM plans WHERE space_id = ? AND lifecycle = 'ended' AND topic_id IS NOT NULL",
-            (user["space_id"],),
+            """
+            SELECT DISTINCT p.topic_id FROM plans p
+            JOIN plan_participants pp ON pp.plan_id = p.id AND pp.left_at IS NULL
+            WHERE p.space_id = ? AND pp.user_id = ? AND p.lifecycle = 'ended' AND p.topic_id IS NOT NULL
+            """,
+            (user["space_id"], uid),
         ).fetchall()
     }
     manual_revisit = {
         r["topic_id"]
-        for r in db.execute("SELECT topic_id FROM revisit_marks WHERE user_id = ?", (uid,)).fetchall()
+        for r in db.execute(
+            "SELECT topic_id FROM revisit_marks WHERE user_id = ? AND space_id = ?",
+            (uid, user["space_id"]),
+        ).fetchall()
     }
     # Own unshared review data may inform one's own map; nothing here is shown to the partner.
     review_revisit: set[str] = set()
@@ -188,7 +203,7 @@ def exploration_map(
     revisit = manual_revisit | review_revisit
 
     items = []
-    for topic in db.execute("SELECT * FROM topics WHERE is_published = 1 ORDER BY sort_order, id").fetchall():
+    for topic in visible_topic_rows(db, user["space_id"]):
         statuses: list[str] = []
         learned = [lid for lid in jloads(topic["lesson_ids"]) if lid in completed]
         if learned:
@@ -231,15 +246,18 @@ def set_revisit(
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    topic = db.execute("SELECT id FROM topics WHERE id = ? AND is_published = 1", (topic_id,)).fetchone()
+    topic = get_visible_topic(db, user["space_id"], topic_id)
     if topic is None:
         raise HTTPException(status_code=404, detail="主题不存在")
     if body.marked:
         db.execute(
-            "INSERT OR IGNORE INTO revisit_marks(user_id, topic_id, created_at) VALUES (?,?,?)",
-            (user["id"], topic_id, now_iso()),
+            "INSERT OR IGNORE INTO revisit_marks(space_id, user_id, topic_id, created_at) VALUES (?,?,?,?)",
+            (user["space_id"], user["id"], topic_id, now_iso()),
         )
     else:
-        db.execute("DELETE FROM revisit_marks WHERE user_id = ? AND topic_id = ?", (user["id"], topic_id))
+        db.execute(
+            "DELETE FROM revisit_marks WHERE space_id = ? AND user_id = ? AND topic_id = ?",
+            (user["space_id"], user["id"], topic_id),
+        )
     db.commit()
     return {"topic_id": topic_id, "marked": body.marked}

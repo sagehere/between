@@ -9,6 +9,7 @@ import httpx
 
 from .config import Settings
 from .crypto import Cipher
+from .library import get_visible_topic
 from .matching import compute_matches
 from .services import (
     ROLE_LABELS,
@@ -19,7 +20,7 @@ from .services import (
     plan_snapshot,
     plan_state,
 )
-from .utc import now_iso
+from .utc import now_iso, parse_dt
 
 AI_CATEGORIES: list[dict[str, str]] = [
     {
@@ -77,36 +78,50 @@ class AIBadResponse(AIUnavailable):
     pass
 
 
-def get_consents(db: sqlite3.Connection, user_id: int) -> dict[str, bool]:
-    rows = db.execute("SELECT category, allowed FROM ai_consents WHERE user_id = ?", (user_id,)).fetchall()
+def get_consents(
+    db: sqlite3.Connection, user_id: int, space_id: int
+) -> dict[str, bool]:
+    rows = db.execute(
+        "SELECT category, allowed FROM ai_consents WHERE user_id = ? AND space_id = ?",
+        (user_id, space_id),
+    ).fetchall()
     stored = {r["category"]: bool(r["allowed"]) for r in rows}
     return {key: stored.get(key, False) for key in CATEGORY_KEYS}
 
 
-def set_consent(db: sqlite3.Connection, user_id: int, category: str, allowed: bool) -> None:
+def set_consent(
+    db: sqlite3.Connection, user_id: int, space_id: int, category: str, allowed: bool
+) -> None:
     if category not in CATEGORY_MAP:
         raise ValueError("未知的授权类别")
     db.execute(
         """
-        INSERT INTO ai_consents(user_id, category, allowed, updated_at) VALUES (?,?,?,?)
-        ON CONFLICT(user_id, category) DO UPDATE SET allowed = excluded.allowed, updated_at = excluded.updated_at
+        INSERT INTO ai_consents(space_id, user_id, category, allowed, updated_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(space_id, user_id, category) DO UPDATE SET allowed = excluded.allowed, updated_at = excluded.updated_at
         """,
-        (user_id, category, 1 if allowed else 0, now_iso()),
+        (space_id, user_id, category, 1 if allowed else 0, now_iso()),
     )
     db.commit()
 
 
 def consent_overview(db: sqlite3.Connection, user: sqlite3.Row) -> dict:
     members = members_of(db, user["space_id"])
-    mine = get_consents(db, user["id"])
-    partner = next((m for m in members if m["id"] != user["id"]), None)
-    theirs = get_consents(db, partner["id"]) if partner else {key: False for key in CATEGORY_KEYS}
+    mine = get_consents(db, user["id"], user["space_id"])
+    others = [m for m in members if m["id"] != user["id"]]
+    other_consents = [
+        get_consents(db, m["id"], user["space_id"]) for m in others
+    ]
+    partner = others[0] if others else None
     categories = []
     for cat in AI_CATEGORIES:
         key = cat["key"]
         if cat["scope"] == "joint":
-            usable = mine[key] and (theirs[key] if partner else False)
-            partner_allowed: bool | None = theirs[key] if partner else None
+            partner_allowed: bool | None = (
+                all(item[key] for item in other_consents) if other_consents else None
+            )
+            usable = mine[key] and bool(other_consents) and all(
+                item[key] for item in other_consents
+            )
         else:
             usable = mine[key]
             partner_allowed = None
@@ -124,7 +139,8 @@ def consent_overview(db: sqlite3.Connection, user: sqlite3.Row) -> dict:
     return {
         "categories": categories,
         "partner_present": partner is not None,
-        "note": "只有你主动开启且（共同类别）伴侣也开启时，才会把该类别的必要摘要发送给 AI。每次请求都按当前授权重新整理，不缓存旧摘要。",
+        "other_member_count": len(others),
+        "note": "只有你主动开启且（共同类别）所有其他相关成员也开启时，才会把该类别的必要摘要发送给 AI。每次请求都按当前授权重新整理，不缓存旧摘要。",
     }
 
 
@@ -144,7 +160,7 @@ def _public_knowledge(db: sqlite3.Connection) -> str:
     creative_categories = [
         r["category"]
         for r in db.execute(
-            "SELECT DISTINCT category FROM creatives WHERE is_published = 1 ORDER BY sort_order"
+            "SELECT DISTINCT category FROM creatives WHERE is_published = 1 AND space_id IS NULL ORDER BY sort_order"
         ).fetchall()
     ]
     return (
@@ -173,12 +189,18 @@ def _context_interests(db: sqlite3.Connection, cipher: Cipher, space_id: int) ->
     return "\n".join(lines)
 
 
-def _context_plans(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str | None:
+def _context_plans(
+    db: sqlite3.Connection, cipher: Cipher, space_id: int, user_id: int
+) -> str | None:
     members = members_of(db, space_id)
     names = {m["id"]: f"成员{i}" for i, m in enumerate(members, 1)}
     plans = db.execute(
-        "SELECT * FROM plans WHERE space_id = ? ORDER BY COALESCE(updated_at, created_at) DESC LIMIT 8",
-        (space_id,),
+        """
+        SELECT p.* FROM plans p JOIN plan_participants pp ON pp.plan_id = p.id
+        WHERE p.space_id = ? AND pp.user_id = ? AND pp.left_at IS NULL
+        ORDER BY COALESCE(p.updated_at, p.created_at) DESC LIMIT 8
+        """,
+        (space_id, user_id),
     ).fetchall()
     if not plans:
         return "目前还没有共同计划。"
@@ -198,21 +220,39 @@ def _context_plans(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str
     return "\n".join(lines)
 
 
-def _context_shared_reviews(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str | None:
+def _context_shared_reviews(
+    db: sqlite3.Connection, cipher: Cipher, space_id: int, user_id: int
+) -> str | None:
     members = members_of(db, space_id)
     names = {m["id"]: f"成员{i}" for i, m in enumerate(members, 1)}
     plans = db.execute(
-        "SELECT * FROM plans WHERE space_id = ? AND lifecycle = 'ended' ORDER BY ended_at DESC LIMIT 6",
-        (space_id,),
+        """
+        SELECT p.* FROM plans p JOIN plan_participants pp ON pp.plan_id = p.id
+        WHERE p.space_id = ? AND p.lifecycle = 'ended' AND pp.user_id = ? AND pp.left_at IS NULL
+        ORDER BY p.ended_at DESC LIMIT 6
+        """,
+        (space_id, user_id),
     ).fetchall()
     lines: list[str] = ["【已明确分享的复盘内容（未分享字段绝不在内）】"]
     found = False
     for plan in plans:
         plan_lines = []
+        viewer_join = db.execute(
+            "SELECT joined_at FROM plan_participants WHERE plan_id = ? AND user_id = ? AND left_at IS NULL",
+            (plan["id"], user_id),
+        ).fetchone()
+        joined = parse_dt(viewer_join["joined_at"]) if viewer_join else None
         for review in db.execute(
             "SELECT r.* FROM reviews r WHERE r.plan_id = ? AND r.status = 'submitted'",
             (plan["id"],),
         ).fetchall():
+            if (
+                review["user_id"] != user_id
+                and joined is not None
+                and review["submitted_at"]
+                and parse_dt(review["submitted_at"]) < joined
+            ):
+                continue
             template = db.execute(
                 "SELECT items FROM review_templates WHERE id = ?", (review["template_id"],)
             ).fetchone()
@@ -232,16 +272,19 @@ def _context_shared_reviews(db: sqlite3.Connection, cipher: Cipher, space_id: in
         if plan_lines:
             lines.append("- 共同复盘")
             lines.extend(plan_lines)
-    return "\n".join(lines) if found else "目前没有双方可用的已分享复盘内容。"
+    return "\n".join(lines) if found else "目前没有当前用户可见的已分享复盘内容。"
 
 
-def _context_shared_diary(db: sqlite3.Connection, cipher: Cipher, space_id: int) -> str | None:
+def _context_shared_diary(
+    db: sqlite3.Connection, cipher: Cipher, space_id: int, joined_at: str
+) -> str | None:
     snaps = db.execute(
         """
         SELECT s.kind, s.text_enc FROM shared_snapshots s
-        WHERE s.space_id = ? AND s.revoked_at IS NULL ORDER BY s.created_at DESC LIMIT 10
+        WHERE s.space_id = ? AND s.revoked_at IS NULL AND julianday(s.created_at) >= julianday(?)
+        ORDER BY s.created_at DESC LIMIT 10
         """,
-        (space_id,),
+        (space_id, joined_at),
     ).fetchall()
     if not snaps:
         return "目前没有已分享到共同时间线的日记片段。"
@@ -253,13 +296,15 @@ def _context_shared_diary(db: sqlite3.Connection, cipher: Cipher, space_id: int)
     return "\n".join(lines)
 
 
-def _context_milestones(db: sqlite3.Connection, space_id: int) -> str | None:
+def _context_milestones(
+    db: sqlite3.Connection, space_id: int, joined_at: str
+) -> str | None:
     rows = db.execute(
         """
         SELECT b.name, b.description, sb.awarded_at FROM space_badges sb JOIN badges b ON b.code = sb.code
-        WHERE sb.space_id = ? ORDER BY sb.awarded_at
+        WHERE sb.space_id = ? AND julianday(sb.awarded_at) >= julianday(?) ORDER BY sb.awarded_at
         """,
-        (space_id,),
+        (space_id, joined_at),
     ).fetchall()
     if not rows:
         return "目前还没有获得纪念徽章。"
@@ -292,14 +337,14 @@ def build_authorized_context(
     """Build the fresh, per-request summary. No summary is cached across calls."""
     space_id = user["space_id"]
     members = members_of(db, space_id)
-    partner = next((m for m in members if m["id"] != user["id"]), None)
-    mine = get_consents(db, user["id"])
-    theirs = get_consents(db, partner["id"]) if partner else {key: False for key in CATEGORY_KEYS}
+    others = [m for m in members if m["id"] != user["id"]]
+    mine = get_consents(db, user["id"], space_id)
+    other_consents = [get_consents(db, m["id"], space_id) for m in others]
     parts: list[str] = []
     used: list[str] = []
 
     def joint_allowed(key: str) -> bool:
-        return mine[key] and partner is not None and theirs[key]
+        return mine[key] and bool(other_consents) and all(item[key] for item in other_consents)
 
     if joint_allowed("common_interests"):
         text = _context_interests(db, cipher, space_id)
@@ -307,22 +352,22 @@ def build_authorized_context(
             parts.append(text)
             used.append("common_interests")
     if joint_allowed("plans"):
-        text = _context_plans(db, cipher, space_id)
+        text = _context_plans(db, cipher, space_id, user["id"])
         if text:
             parts.append(text)
             used.append("plans")
     if joint_allowed("shared_reviews"):
-        text = _context_shared_reviews(db, cipher, space_id)
+        text = _context_shared_reviews(db, cipher, space_id, user["id"])
         if text:
             parts.append(text)
             used.append("shared_reviews")
     if joint_allowed("shared_diary"):
-        text = _context_shared_diary(db, cipher, space_id)
+        text = _context_shared_diary(db, cipher, space_id, user.get("joined_at", ""))
         if text:
             parts.append(text)
             used.append("shared_diary")
     if joint_allowed("milestones"):
-        text = _context_milestones(db, space_id)
+        text = _context_milestones(db, space_id, user.get("joined_at", ""))
         if text:
             parts.append(text)
             used.append("milestones")
@@ -337,9 +382,9 @@ def build_authorized_context(
 
 
 SYSTEM_GUARDRAILS = (
-    "你是「之间」内置的亲密关系探索助手，服务一对成年夫妻。语气温和、尊重、清晰、简洁，不说教。\n"
+    "你是「之间」内置的亲密关系探索助手，服务成年人在私密空间里的共同探索。语气温和、尊重、清晰、简洁，不说教。\n"
     "必须遵守：\n"
-    "1. 只有<授权摘要>里的事实才可以当作关于这对伴侣的具体信息；摘要没有提到的内容不要编造或猜测。信息不足时坦诚说明，并给通用的入门建议。\n"
+    "1. 只有<授权摘要>里的事实才可以当作关于这些成员的具体信息；摘要没有提到的内容不要编造或猜测。信息不足时坦诚说明，并给通用的入门建议。\n"
     "2. 始终强调知情同意、安全词、持续确认和随时可停止；你无权替任何一方确认、同意或改变网站中计划的状态，也不能声称自己已操作了网站。\n"
     "3. 不提供医疗诊断、用药或法律意见；涉及健康或安全风险时建议咨询专业人员。\n"
     "4. 不生成露骨色情内容；侧重沟通、仪式、感官与低风险探索，不推荐颈部压迫、呼吸限制、悬吊、出血等高危玩法。\n"
@@ -556,7 +601,7 @@ def feature_plan_draft(
     topic = None
     topic_id = payload.get("topic_id")
     if topic_id:
-        row = db.execute("SELECT id, title, intro, caution FROM topics WHERE id = ? AND is_published = 1", (topic_id,)).fetchone()
+        row = get_visible_topic(db, user["space_id"], topic_id)
         if row:
             topic = {"id": row["id"], "title": row["title"], "intro": row["intro"], "caution": row["caution"]}
     wishes = _clean_str(payload.get("wishes"), 1000)
@@ -659,16 +704,16 @@ def admin_generate_candidates(
             '"safety_note":"安全提示（没有可留空）","is_safety":false,"level":1,"duration_min":6,"sources":[]}'
         )
     elif kind == "creative":
-        rows = db.execute("SELECT title FROM creatives WHERE is_published = 1").fetchall()
+        rows = db.execute("SELECT title FROM creatives WHERE is_published = 1 AND space_id IS NULL").fetchall()
         titles = [r["title"] for r in rows]
-        topic_rows = db.execute("SELECT id, title FROM topics WHERE is_published = 1").fetchall()
+        topic_rows = db.execute("SELECT id, title FROM topics WHERE is_published = 1 AND space_id IS NULL").fetchall()
         extra = "关联主题必须从以下 ID 中选择（1–3 个）：" + "；".join(f"{r['id']}={r['title']}" for r in topic_rows)
         schema = (
             '{"title":"创意标题","description":"温和、非露骨的具体描述","category":"沟通与仪式|氛围与感官|角色与游戏|身体与关怀",'
             '"intensity":1,"caution":"安全与同意提示","tags":["标签"],"topic_ids":["t001"]}'
         )
     elif kind == "topic":
-        rows = db.execute("SELECT title FROM topics WHERE is_published = 1").fetchall()
+        rows = db.execute("SELECT title FROM topics WHERE is_published = 1 AND space_id IS NULL").fetchall()
         titles = [r["title"] for r in rows]
         extra = "偏好主题应简短、非露骨、适合卡片式问卷。"
         schema = (

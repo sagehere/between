@@ -13,7 +13,9 @@ def now_iso() -> str:
 
 
 def to_iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    # Microseconds make "joined after this was shared" deterministic even when
+    # two events occur within the same second (important for space boundaries).
+    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def parse_dt(value: str) -> datetime:

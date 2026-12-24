@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -9,10 +11,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from . import push_service
 from .config import Settings, load_settings
 from .crypto import Cipher
 from .db import connect, init_db
-from .routes import admin, ai_routes, auth, content, home, plans, preferences, records
+from .routes import admin, ai_routes, auth, content, guides, home, library, plans, preferences, push, records, spaces
 from .seed import seed_all
 
 logger = logging.getLogger("between")
@@ -30,10 +33,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     finally:
         conn.close()
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task: asyncio.Task | None = None
+        if settings.notification_worker_enabled and settings.wechat_configured:
+            async def worker():
+                while True:
+                    try:
+                        await asyncio.to_thread(push_service.notification_tick, settings)
+                    except Exception:
+                        logger.exception("notification worker failed")
+                    await asyncio.sleep(max(10, settings.notification_poll_seconds))
+
+            task = asyncio.create_task(worker())
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
     app = FastAPI(
         title="之间 · Between",
         version=__version__,
-        description="仅供夫妻二人使用的私密探索伴侣 API",
+        description="供成年相伴者使用的私密探索伴侣 API",
+        lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -68,18 +95,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict:
         return {"status": "ok", "app": "between", "version": __version__}
 
+    for router in (auth.router, spaces.router, spaces.invitation_router, admin.router, push.account_router):
+        app.include_router(router)
     for router in (
-        auth.router,
-        auth.space_router,
         content.router,
+        guides.router,
+        library.router,
+        push.space_router,
         preferences.router,
         plans.router,
         records.router,
         ai_routes.router,
-        admin.router,
         home.router,
     ):
-        app.include_router(router)
+        app.include_router(router, prefix="/api/spaces/{space_id}")
+        # Deprecated unscoped aliases keep existing single-space installations
+        # working during a rolling page refresh. Multi-space accounts must use
+        # the explicit space path above.
+        app.include_router(router, prefix="/api")
 
     static_dir: Path = settings.static_dir
     assets_dir = static_dir / "assets"

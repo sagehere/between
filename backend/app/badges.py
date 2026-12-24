@@ -46,7 +46,7 @@ def evaluate_badges(db: sqlite3.Connection, space_id: int) -> list[str]:
             JOIN reviews r2 ON r2.id = rv2.review_id
             JOIN plans p2 ON p2.id = r2.plan_id
             WHERE p2.space_id = ? AND rv2.shared = 1 AND r2.status = 'submitted'
-            GROUP BY r2.plan_id HAVING COUNT(DISTINCT r2.user_id) = 2
+            GROUP BY r2.plan_id HAVING COUNT(DISTINCT r2.user_id) >= 2
         )
         """,
         (space_id, space_id),

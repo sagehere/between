@@ -82,12 +82,14 @@ async function submit() {
     setSession(data);
     await refreshAuthStatus();
     if (mode.value === "setup") {
-      toast("小空间已创建，请把邀请码交给你的伴侣加入。", "success", 5000);
+      toast("第一个空间已创建。可以在空间管理中邀请成员或再建一个空间。", "success", 5000);
     } else if (mode.value === "join") {
       toast("欢迎回家。", "success");
     }
-    const redirect = typeof route.query.redirect === "string" && route.query.redirect.startsWith("/") ? route.query.redirect : "/";
-    await router.replace(redirect);
+    const firstSpace = Array.isArray(data.spaces) ? data.spaces[0] : data.space;
+    const fallback = firstSpace ? `/s/${firstSpace.id}/home` : "/account";
+    const redirect = typeof route.query.redirect === "string" && route.query.redirect.startsWith("/") ? route.query.redirect : fallback;
+    await router.replace(redirect.startsWith("/s/") || redirect.startsWith("/join/") || redirect === "/account" || redirect === "/admin" ? redirect : fallback);
   } catch (e: any) {
     error.value = errorMessage(e);
   } finally {
@@ -105,7 +107,7 @@ async function submit() {
 
     <div class="welcome-inner">
       <section class="welcome-hero">
-        <p class="eyebrow"><span class="dot"></span> 只属于两个人的私密空间</p>
+        <p class="eyebrow"><span class="dot"></span> 只属于空间成员的私密角落</p>
         <h1 class="welcome-logo">
           之间
           <span class="logo-en">Between</span>
@@ -116,8 +118,8 @@ async function submit() {
         </p>
         <ul class="welcome-points">
           <li><span class="point-orb"><Icon name="book" :size="17" /></span><span><strong>一起学习</strong>：循序渐进的入门课程与讨论话题。</span></li>
-          <li><span class="point-orb"><Icon name="heart" :size="17" /></span><span><strong>分级匹配</strong>：只有双方都愿意的主题才会出现在共同空间。</span></li>
-          <li><span class="point-orb"><Icon name="shield" :size="17" /></span><span><strong>双重确认</strong>：每次计划单独选角色，随时可以暂停或取消。</span></li>
+          <li><span class="point-orb"><Icon name="heart" :size="17" /></span><span><strong>分级匹配</strong>：只有所有当前成员明确愿意的主题才会出现在共同空间。</span></li>
+          <li><span class="point-orb"><Icon name="shield" :size="17" /></span><span><strong>逐人确认</strong>：每次计划单独选参与者和角色，随时可以暂停或取消。</span></li>
         </ul>
       </section>
 
@@ -126,25 +128,16 @@ async function submit() {
         <template v-if="!initialized">
           <p class="eyebrow">首次设置</p>
           <h2 class="auth-title">为你们的小空间开一扇门</h2>
-          <p class="auth-lead">先创建第一个账号。完成后会得到一枚邀请码，交给你的伴侣加入，空间便只属于你们两个人。</p>
+          <p class="auth-lead">先创建第一个账号和空间。之后可在空间管理里邀请成员，也可以创建或加入更多空间。</p>
         </template>
         <template v-else>
           <p class="eyebrow">欢迎回来</p>
           <h2 class="auth-title">{{ mode === "login" ? "回到属于你们的夜色里" : "用邀请码加入小空间" }}</h2>
           <p class="auth-lead">
-            {{ mode === "login" ? "两个账号相互独立，你的日记、偏好和未分享的复盘始终只属于你自己。" : "输入伴侣给你的邀请码。加入后，这个空间就不能再接受第三个人了。" }}
+            {{ mode === "login" ? "账号彼此独立，你的日记、偏好和未分享的复盘始终只属于你自己。" : "使用空间邀请链接加入。加入前会说明你能看到什么。" }}
           </p>
           <div class="auth-tabs" role="tablist">
-            <button type="button" role="tab" :aria-selected="mode === 'login'" :class="{ active: mode === 'login' }" @click="switchMode('login')">登录</button>
-            <button
-              v-if="!spaceFull"
-              type="button"
-              role="tab"
-              :aria-selected="mode === 'join'"
-              :class="{ active: mode === 'join' }"
-              @click="switchMode('join')"
-            >使用邀请码加入</button>
-            <span v-else class="tabs-note"><Icon name="lock" :size="12" /> 空间已满，仅两位成员</span>
+            <button type="button" role="tab" :aria-selected="true" class="active" @click="switchMode('login')">登录</button>
           </div>
         </template>
 
@@ -201,7 +194,7 @@ async function submit() {
         </form>
 
         <p class="auth-foot">
-          <Icon name="shield" :size="13" /> 敏感内容加密保存 · 登录失败次数受限 · 两个账号彼此独立
+          <Icon name="shield" :size="13" /> 敏感内容加密保存 · 登录失败次数受限 · 账号与空间分离
         </p>
       </section>
     </div>

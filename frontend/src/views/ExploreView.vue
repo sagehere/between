@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage, get, put } from "../api";
-import { toast } from "../store";
+import { store, toast } from "../store";
 import { CHOICE_HINTS, CHOICE_LABELS, INTENSITY_LABELS } from "../utils";
 import Icon from "../components/Icon.vue";
 
@@ -394,7 +394,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
             <span class="small gold">已完成 {{ lessonsData.completed_count }} / {{ lessonsData.items.length }} 节</span>
           </div>
           <div class="progress-track"><div class="progress-fill" :style="{ width: `${(lessonsData.completed_count / lessonsData.items.length) * 100}%` }"></div></div>
-          <p class="small faint mt-8">进度只属于你自己。学完课程不会自动改变偏好；只有双方都改为「感兴趣」，才会推荐该主题的创意。</p>
+          <p class="small faint mt-8">进度只属于你自己。学完课程不会自动改变偏好；只有所有当前成员都明确改为「感兴趣」，才会推荐该主题的创意。</p>
         </div>
         <div class="chip-scroll mt-12">
           <button
@@ -442,7 +442,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     <section v-if="tab === 'creatives'" class="tab-panel" role="tabpanel">
       <div class="notice notice-gold mb-12">
         <Icon name="info" :size="18" />
-        <div><strong>自由浏览，不预设任何人的偏好。</strong> 看到创意只代表「可以了解」，不代表同意实践；任何实践都需要双方在计划里分别确认。</div>
+        <div><strong>自由浏览，不预设任何人的偏好。</strong> 看到创意只代表「可以了解」，不代表同意实践；任何实践都需要所有参与者在计划里分别确认。</div>
       </div>
       <div v-if="creativesLoading && !creativesData" class="loading-line"><span class="spinner"></span> 正在打开创意库…</div>
       <div v-else-if="creativesError" class="empty-state">
@@ -497,6 +497,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
             <h3 class="creative-title">{{ item.title }}</h3>
             <p class="creative-desc">{{ item.description }}</p>
             <p v-if="item.caution" class="creative-caution"><Icon name="shield" :size="14" /> {{ item.caution }}</p>
+            <RouterLink class="small link guide-entry" :to="{ path: '/guides', query: { target_kind: 'creative', target_id: item.id } }">获取玩法指导</RouterLink>
             <div class="creative-foot">
               <div class="chip-row">
                 <span v-for="t in item.tags" :key="t" class="hashtag">#{{ t }}</span>
@@ -559,6 +560,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                 你已选择：<span class="tag tag-gold">{{ CHOICE_LABELS[currentChoice] }}</span>
                 <span class="small faint">可以随时改主意</span>
               </div>
+              <RouterLink
+                class="small link guide-entry"
+                :to="{ path: '/guides', query: { target_kind: 'topic', target_id: currentTopic.id } }"
+                @pointerdown.stop
+              >获取这个主题的玩法指导</RouterLink>
               <p class="swipe-tip">拖动卡片，或点按下方选项作答</p>
             </div>
           </div>
@@ -590,7 +596,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           </div>
           <p class="prefs-note small faint">
             「感兴趣」= 我想试试；「可以了解」= 先学习讨论；「暂不考虑」= 现在不想；「明确拒绝」= 永远不会进入共同推荐。<br class="desktop-br" />
-            同一主题不必等整套问卷完成，只要双方出现匹配，推荐就会立即出现。方向键 ← 暂不考虑、→ 感兴趣、↑ 可以了解、↓ 跳过。明确拒绝请点按按钮。
+            同一主题不必等整套问卷完成，只要所有当前成员都明确作答并出现共同匹配，推荐就会出现。方向键 ← 暂不考虑、→ 感兴趣、↑ 可以了解、↓ 跳过。明确拒绝请点按按钮。
           </p>
         </div>
       </template>
@@ -668,9 +674,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         <div class="notice notice-gold mb-12"><Icon name="eye" :size="18" /><div>{{ matchesData.note }}</div></div>
         <div v-if="!matchesData.partner_present" class="empty-state">
           <div class="empty-icon"><Icon name="heart" :size="26" /></div>
-          <h3>等另一半加入后，这里才会亮起来</h3>
-          <p>目前只有你一个人在这个空间。邀请伴侣加入后，双方都愿意的主题会出现在这里。</p>
-          <RouterLink to="/me" class="btn btn-primary btn-sm">查看邀请码</RouterLink>
+          <h3>等更多成员加入后，这里才会亮起来</h3>
+          <p>目前只有你一个人在这个空间。邀请成员加入后，所有当前成员都愿意的主题会出现在这里。</p>
+          <RouterLink :to="`/s/${store.spaceId}/settings`" class="btn btn-primary btn-sm">前往邀请成员</RouterLink>
         </div>
         <div v-else-if="matchesData.items.length === 0" class="empty-state">
           <div class="empty-icon"><Icon name="sparkle" :size="26" /></div>

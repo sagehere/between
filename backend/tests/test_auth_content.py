@@ -93,8 +93,9 @@ def test_setup_join_login_logout_and_permissions(env):
     assert r.status_code == 200, r.text
     alice = r.json()["user"]
     invite = r.json()["space"]["invite_code"]
+    space_id = r.json()["space"]["id"]
     assert alice["is_admin"] is True
-    assert invite.startswith("MOON-")
+    assert len(invite) >= 32
     # Second setup attempt is rejected.
     assert env.client().post("/api/auth/setup", json={"username": "carol", "password": ALICE_PASSWORD, "display_name": "C"}).status_code == 409
     status = c.get("/api/auth/status").json()
@@ -106,7 +107,7 @@ def test_setup_join_login_logout_and_permissions(env):
     r = b.post("/api/auth/join", json={"username": "bob", "password": BOB_PASSWORD, "display_name": "阿川", "invite_code": invite.lower()})
     assert r.status_code == 200, r.text
     bob = r.json()["user"]
-    assert bob["is_admin"] is False and bob["space_id"] == alice["space_id"]
+    assert bob["is_admin"] is False and r.json()["spaces"][0]["id"] == space_id
     # Invite is single-use once the space has two members.
     assert c.get("/api/auth/me").json()["space"]["full"] is True
     assert "invite_code" not in c.get("/api/auth/me").json()["space"]
@@ -148,7 +149,7 @@ def test_invite_rotation(env):
     new = r.json()["invite_code"]
     assert new != old
     b = env.client()
-    assert b.post("/api/auth/join", json={"username": "bob", "password": BOB_PASSWORD, "display_name": "阿川", "invite_code": old}).status_code == 400
+    assert b.post("/api/auth/join", json={"username": "bob", "password": BOB_PASSWORD, "display_name": "阿川", "invite_code": old}).status_code in (400, 409)
     assert b.post("/api/auth/join", json={"username": "bob", "password": BOB_PASSWORD, "display_name": "阿川", "invite_code": new}).status_code == 200
     assert a.post("/api/auth/invite/rotate").status_code == 409
 

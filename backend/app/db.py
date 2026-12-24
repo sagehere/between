@@ -4,24 +4,52 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+SCHEMA_VERSION = 4
+
 SCHEMA = """
 PRAGMA foreign_keys = ON;
 
-CREATE TABLE IF NOT EXISTS spaces (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL DEFAULT '我们的小空间',
-    invite_code TEXT,
-    created_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     display_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS spaces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    max_members INTEGER NOT NULL DEFAULT 2,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS space_memberships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member',
+    joined_at TEXT NOT NULL,
+    left_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_active_membership
+    ON space_memberships(space_id, user_id) WHERE left_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_memberships_user ON space_memberships(user_id, left_at);
+
+CREATE TABLE IF NOT EXISTS space_invitations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    expires_at TEXT,
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    revoked_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -40,6 +68,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 
 CREATE TABLE IF NOT EXISTS topics (
     id TEXT PRIMARY KEY,
+    space_id INTEGER REFERENCES spaces(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     category TEXT NOT NULL,
     intro TEXT NOT NULL,
@@ -50,6 +79,7 @@ CREATE TABLE IF NOT EXISTS topics (
     is_builtin INTEGER NOT NULL DEFAULT 0,
     is_published INTEGER NOT NULL DEFAULT 1,
     ai_assisted INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -79,6 +109,7 @@ CREATE TABLE IF NOT EXISTS lessons (
 
 CREATE TABLE IF NOT EXISTS creatives (
     id TEXT PRIMARY KEY,
+    space_id INTEGER REFERENCES spaces(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     description TEXT NOT NULL,
     topic_ids TEXT NOT NULL DEFAULT '[]',
@@ -90,6 +121,7 @@ CREATE TABLE IF NOT EXISTS creatives (
     is_builtin INTEGER NOT NULL DEFAULT 0,
     is_published INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -106,16 +138,26 @@ CREATE TABLE IF NOT EXISTS review_templates (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS space_content_hides (
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    hidden_at TEXT NOT NULL,
+    PRIMARY KEY (space_id, kind, item_id)
+);
+
 CREATE TABLE IF NOT EXISTS preferences (
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     topic_id TEXT NOT NULL,
     choice_enc TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, topic_id)
+    PRIMARY KEY (space_id, user_id, topic_id)
 );
 
 CREATE TABLE IF NOT EXISTS preference_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     topic_id TEXT NOT NULL,
     choice_enc TEXT NOT NULL,
@@ -153,6 +195,15 @@ CREATE TABLE IF NOT EXISTS plans (
     created_by INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS plan_participants (
+    plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    joined_version INTEGER NOT NULL DEFAULT 1,
+    joined_at TEXT NOT NULL,
+    left_at TEXT,
+    PRIMARY KEY (plan_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS plan_roles (
@@ -216,7 +267,7 @@ CREATE TABLE IF NOT EXISTS review_values (
 CREATE TABLE IF NOT EXISTS diary_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    space_id INTEGER NOT NULL,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     title_enc TEXT NOT NULL,
     content_enc TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -225,7 +276,7 @@ CREATE TABLE IF NOT EXISTS diary_entries (
 
 CREATE TABLE IF NOT EXISTS shared_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    space_id INTEGER NOT NULL,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     source_entry_id INTEGER REFERENCES diary_entries(id) ON DELETE SET NULL,
     kind TEXT NOT NULL DEFAULT 'diary_excerpt',
@@ -235,10 +286,11 @@ CREATE TABLE IF NOT EXISTS shared_snapshots (
 );
 
 CREATE TABLE IF NOT EXISTS revisit_marks (
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     topic_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, topic_id)
+    PRIMARY KEY (space_id, user_id, topic_id)
 );
 
 CREATE TABLE IF NOT EXISTS badges (
@@ -257,11 +309,12 @@ CREATE TABLE IF NOT EXISTS space_badges (
 );
 
 CREATE TABLE IF NOT EXISTS ai_consents (
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     category TEXT NOT NULL,
     allowed INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, category)
+    PRIMARY KEY (space_id, user_id, category)
 );
 
 CREATE TABLE IF NOT EXISTS ai_usage_logs (
@@ -289,15 +342,105 @@ CREATE TABLE IF NOT EXISTS content_candidates (
     review_note TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS play_guides (
+    id TEXT PRIMARY KEY,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    target_updated_at TEXT NOT NULL DEFAULT '',
+    target_title_enc TEXT NOT NULL DEFAULT '',
+    title_enc TEXT NOT NULL,
+    body_enc TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    shared_at TEXT,
+    revoked_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wechat_bindings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    openid_enc TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    bound_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wechat_oauth_states (
+    state_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS space_push_policies (
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    allowed INTEGER NOT NULL DEFAULT 1,
+    allow_title INTEGER NOT NULL DEFAULT 0,
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (space_id, category)
+);
+
+CREATE TABLE IF NOT EXISTS user_push_preferences (
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    include_title INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (space_id, user_id, category)
+);
+
+CREATE TABLE IF NOT EXISTS notification_settings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    quiet_enabled INTEGER NOT NULL DEFAULT 0,
+    quiet_start TEXT NOT NULL DEFAULT '22:00',
+    quiet_end TEXT NOT NULL DEFAULT '08:00',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    category TEXT NOT NULL,
+    resource_type TEXT NOT NULL DEFAULT '',
+    resource_id TEXT NOT NULL DEFAULT '',
+    title_enc TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL,
+    locked_until TEXT,
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    last_error TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS schema_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_events_space ON plan_events(space_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_snapshots_space ON shared_snapshots(space_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_confirmations_plan ON plan_confirmations(plan_id, version);
 CREATE INDEX IF NOT EXISTS idx_pref_history_user ON preference_history(user_id, changed_at);
+CREATE INDEX IF NOT EXISTS idx_preferences_space ON preferences(space_id, topic_id);
+CREATE INDEX IF NOT EXISTS idx_plans_space ON plans(space_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_guides_space ON play_guides(space_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_ready ON notification_outbox(status, next_attempt_at);
 """
 
 
@@ -314,13 +457,15 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 
 
 def init_db(db_path: str | Path) -> None:
+    """Create a fresh v4 database or migrate a legacy single-space database.
+
+    Migration is intentionally performed by ``migrations.migrate`` so that a
+    partial upgrade never leaves the application serving a half-changed schema.
+    """
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = connect(db_path)
-    try:
-        conn.executescript(SCHEMA)
-        conn.commit()
-    finally:
-        conn.close()
+    from .migrations import migrate
+
+    migrate(db_path)
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:

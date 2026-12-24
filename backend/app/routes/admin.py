@@ -89,8 +89,10 @@ def admin_overview(
     counts = {}
     for kind in KINDS:
         table = KIND_TABLE[kind]
-        total = db.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]
-        published = db.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE is_published = 1").fetchone()["n"]
+        scope = " WHERE space_id IS NULL" if kind in ("topics", "creatives") else ""
+        scope_and = " AND space_id IS NULL" if kind in ("topics", "creatives") else ""
+        total = db.execute(f"SELECT COUNT(*) AS n FROM {table}{scope}").fetchone()["n"]
+        published = db.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE is_published = 1{scope_and}").fetchone()["n"]
         counts[kind] = {"total": total, "published": published, "hidden": total - published}
     pending = db.execute(
         "SELECT COUNT(*) AS n FROM content_candidates WHERE status = 'pending'"
@@ -110,7 +112,8 @@ def admin_list_content(
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     kind = _kind_or_404(kind)
-    rows = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} ORDER BY sort_order, id").fetchall()
+    scope = " WHERE space_id IS NULL" if kind in ("topics", "creatives") else ""
+    rows = db.execute(f"SELECT * FROM {KIND_TABLE[kind]}{scope} ORDER BY sort_order, id").fetchall()
     return {"kind": kind, "items": [admin_serialize(kind, row) for row in rows]}
 
 
@@ -144,7 +147,7 @@ def admin_update_content(
 ) -> dict:
     kind = _kind_or_404(kind)
     row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
-    if row is None:
+    if row is None or (kind in ("topics", "creatives") and row["space_id"] is not None):
         raise HTTPException(status_code=404, detail="内容不存在")
     try:
         existing = editable_content(kind, row)
@@ -171,7 +174,7 @@ def admin_set_visibility(
 ) -> dict:
     kind = _kind_or_404(kind)
     row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
-    if row is None:
+    if row is None or (kind in ("topics", "creatives") and row["space_id"] is not None):
         raise HTTPException(status_code=404, detail="内容不存在")
     if kind == "lessons" and body.is_published and row["is_safety"]:
         if not row["safety_reviewed"] or not json.loads(row["sources"] or "[]"):
@@ -194,7 +197,7 @@ def admin_delete_content(
 ) -> dict:
     kind = _kind_or_404(kind)
     row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
-    if row is None:
+    if row is None or (kind in ("topics", "creatives") and row["space_id"] is not None):
         raise HTTPException(status_code=404, detail="内容不存在")
     if row["is_builtin"]:
         raise HTTPException(status_code=409, detail="内置内容可以隐藏，但不能删除")

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { errorMessage, get } from "../api";
-import { store, toast } from "../store";
+import { store } from "../store";
 import { formatDateTimeShort } from "../utils";
 import DuskScape from "../components/DuskScape.vue";
 import Icon from "../components/Icon.vue";
@@ -9,7 +9,6 @@ import Icon from "../components/Icon.vue";
 const home = ref<any>(null);
 const loading = ref(true);
 const error = ref("");
-const inviteCode = computed(() => store.space?.invite_code || "");
 
 async function load() {
   loading.value = true;
@@ -90,15 +89,6 @@ function delayFor(index: number | string): string {
   return `${Number(index) * 45}ms`;
 }
 
-async function copyInvite() {
-  if (!inviteCode.value) return;
-  try {
-    await navigator.clipboard.writeText(inviteCode.value);
-    toast("邀请码已复制", "success");
-  } catch {
-    toast("请长按或手动选择邀请码复制", "info");
-  }
-}
 </script>
 
 <template>
@@ -131,15 +121,9 @@ async function copyInvite() {
       <div v-if="!home.partner_present" class="notice notice-gold invite-banner">
         <Icon name="heart" :size="19" />
         <div class="grow">
-          <strong>还差另一半加入</strong>
-          <p class="small mt-4">
-            把这个邀请码交给你的伴侣，在欢迎页选择「使用邀请码加入」。加入后空间就只属于你们两个人。
-          </p>
-          <div v-if="inviteCode" class="invite-code-row">
-            <span class="invite-code">{{ inviteCode }}</span>
-            <button type="button" class="btn btn-soft btn-sm" @click="copyInvite"><Icon name="copy" :size="14" /> 复制</button>
-          </div>
-          <p v-else class="small mt-4"><RouterLink to="/me" class="link">去「我的」查看邀请码</RouterLink></p>
+          <strong>这个空间目前只有你</strong>
+          <p class="small mt-4">可在空间管理中生成邀请链接，邀请成员加入；也可以创建或加入其他空间。</p>
+          <p class="small mt-4"><RouterLink :to="`/s/${store.spaceId}/settings`" class="link">前往空间管理</RouterLink></p>
         </div>
       </div>
 

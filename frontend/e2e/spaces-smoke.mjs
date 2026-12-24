@@ -1,0 +1,153 @@
+// Browser smoke for multi-space, invitation and multi-participant plans.
+// Run against a fresh local database with the built frontend served by FastAPI.
+import fs from "node:fs";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+const base = process.env.BASE_URL || "http://127.0.0.1:8010";
+const chromePath = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const outDir = process.env.OUT_DIR || path.resolve(process.cwd(), ".testdata/spaces-e2e");
+fs.mkdirSync(outDir, { recursive: true });
+const problems = [];
+
+function attach(page, label) {
+  page.on("pageerror", (err) => problems.push(`[${label}] pageerror: ${err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() !== "error") return;
+    const text = msg.text();
+    if (!text.includes("Failed to load resource")) problems.push(`[${label}] console: ${text}`);
+  });
+  page.on("response", (response) => {
+    if (response.status() < 400) return;
+    const routePath = new URL(response.url()).pathname;
+    if (response.status() === 401 && routePath === "/api/auth/me") return;
+    problems.push(`[${label}] HTTP ${response.status()} ${routePath}`);
+  });
+  page.on("dialog", (dialog) => dialog.accept());
+}
+
+async function shot(page, name) {
+  await page.screenshot({ path: path.join(outDir, name), fullPage: false });
+}
+
+async function createAccount(context, label) {
+  const page = await context.newPage();
+  attach(page, label);
+  await page.goto(`${base}/welcome`, { waitUntil: "networkidle" });
+  await page.locator('.auth-form input[autocomplete="nickname"]').fill(label === "alice" ? "小月" : label === "bob" ? "阿川" : "小岚");
+  await page.locator('.auth-form input[autocomplete="username"]').fill(label);
+  await page.locator('.auth-form input[type="password"]').fill(`${label}pass12345`);
+  await page.getByRole("button", { name: "创建我们的私密空间" }).click();
+  await page.waitForURL(/\/s\/\d+\/home$/);
+  return page;
+}
+
+async function inviteLink(page, spaceId) {
+  await page.goto(`${base}/s/${spaceId}/settings`, { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "生成邀请链接" }).click();
+  const link = page.locator(".invite-result code");
+  await link.waitFor();
+  return (await link.innerText()).trim();
+}
+
+async function registerViaInvite(context, url, username) {
+  const page = await context.newPage();
+  attach(page, username);
+  await page.goto(url, { waitUntil: "networkidle" });
+  await page.locator(".invite-card h1").waitFor();
+  await page.locator(".auth-form input").nth(0).fill(username === "bob" ? "阿川" : "小岚");
+  await page.locator(".auth-form input").nth(1).fill(username);
+  await page.locator(".auth-form input").nth(2).fill(`${username}pass12345`);
+  await page.getByRole("button", { name: "创建账号并加入" }).click();
+  await page.waitForURL(/\/s\/\d+\/home$/);
+  return page;
+}
+
+const browser = await chromium.launch({
+  executablePath: chromePath, headless: true,
+  args: ["--no-sandbox", "--disable-gpu"],
+});
+try {
+  const aliceContext = await browser.newContext({
+    viewport: { width: 1280, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai",
+  });
+  const alice = await createAccount(aliceContext, "alice");
+  const spaceId = Number(new URL(alice.url()).pathname.split("/")[2]);
+  await alice.locator(".hero-title").waitFor();
+  await shot(alice, "01-home.png");
+
+  // Raise the cap and invite Bob through the account-creation path.
+  await alice.goto(`${base}/s/${spaceId}/settings`, { waitUntil: "networkidle" });
+  await alice.locator('.settings-form input[type="number"]').fill("3");
+  await alice.locator(".settings-form").getByRole("button", { name: "保存" }).click();
+  await alice.waitForTimeout(200);
+  const bobInvite = await inviteLink(alice, spaceId);
+  const bobContext = await browser.newContext({
+    viewport: { width: 1280, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai",
+  });
+  const bob = await registerViaInvite(bobContext, bobInvite, "bob");
+  await bob.locator(".hero-title").waitFor();
+  await shot(bob, "02-bob-home.png");
+
+  // Both members explicitly choose the first topic, then see the common match.
+  for (const [page, name] of [[alice, "alice"], [bob, "bob"]]) {
+    await page.goto(`${base}/s/${spaceId}/explore?tab=preferences`, { waitUntil: "networkidle" });
+    await page.locator(".swipe-card").waitFor();
+    await page.locator(".choice-btn.interested").click();
+    await page.waitForTimeout(350);
+    console.log(`${name} answered first preference`);
+  }
+  await alice.goto(`${base}/s/${spaceId}/explore?tab=matches`, { waitUntil: "networkidle" });
+  await alice.locator(".match-card").first().waitFor();
+  await shot(alice, "03-match.png");
+
+  // A third member is visible to both existing members and included in a new plan.
+  const carolInvite = await inviteLink(alice, spaceId);
+  const carolContext = await browser.newContext({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    locale: "zh-CN", timezoneId: "Asia/Shanghai",
+  });
+  const carol = await registerViaInvite(carolContext, carolInvite, "carol");
+  await carol.locator(".hero-title").waitFor();
+  await alice.goto(`${base}/s/${spaceId}/plans/new`, { waitUntil: "networkidle" });
+  await alice.locator(".plan-form").waitFor();
+  await alice.locator('.plan-form input[type="text"]').first().fill("三个人的新计划");
+  const boxes = alice.locator(".participant-options input[type=checkbox]");
+  if ((await boxes.count()) !== 3) throw new Error("participant selector should list all three members");
+  await alice.locator(".plan-form").getByRole("button", { name: "保存计划，等待参与者确认" }).click();
+  await alice.waitForURL(/\/s\/\d+\/plans\/p_/);
+  await alice.getByRole("heading", { name: "三个人的新计划" }).first().waitFor();
+  const planUrl = alice.url();
+  await bob.goto(planUrl, { waitUntil: "networkidle" });
+  await bob.getByRole("heading", { name: "三个人的新计划" }).first().waitFor();
+  await bob.getByText("小月").first().waitFor();
+  await shot(alice, "04-plan-three-members.png");
+
+  // The guide page is usable without AI; it shows the exact target text before sending.
+  await alice.goto(`${base}/s/${spaceId}/guides`, { waitUntil: "networkidle" });
+  await alice.getByRole("button", { name: "生成新指导" }).click();
+  await alice.locator(".target-row select").nth(1).selectOption({ index: 1 });
+  await alice.getByRole("button", { name: "查看将发送的内容" }).click();
+  await alice.locator(".privacy-box").waitFor();
+  await shot(alice, "05-guide-preview.png");
+
+  // The owner can open the management library; ordinary members cannot.
+  await alice.goto(`${base}/s/${spaceId}/library`, { waitUntil: "networkidle" });
+  await alice.getByRole("heading", { name: "偏好与创意" }).waitFor();
+  const libraryStatus = await bobContext.request.get(`${base}/api/spaces/${spaceId}/library`);
+  if (libraryStatus.status() !== 403) throw new Error(`member library access should be 403, got ${libraryStatus.status()}`);
+  await alice.goto(`${base}/account`, { waitUntil: "networkidle" });
+  await alice.getByText("微信通知").first().waitFor();
+  await shot(alice, "06-account.png");
+  console.log("spaces browser smoke passed");
+} finally {
+  await browser.close();
+}
+
+if (problems.length) {
+  console.error("Browser smoke recorded problems:");
+  for (const issue of problems) console.error(" -", issue);
+  process.exitCode = 1;
+} else {
+  console.log("browser errors: none");
+}

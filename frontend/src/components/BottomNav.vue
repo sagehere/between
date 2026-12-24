@@ -1,13 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import Icon from "./Icon.vue";
+import { store } from "../store";
 
-const items = [
-  { to: "/", label: "首页", icon: "home", exact: true },
-  { to: "/explore", label: "探索", icon: "compass" },
-  { to: "/plans", label: "计划", icon: "calendar" },
-  { to: "/records", label: "记录", icon: "notebook" },
-  { to: "/me", label: "我的", icon: "user" },
-];
+const items = computed(() => {
+  const base = store.spaceId ? `/s/${store.spaceId}` : "/account";
+  return [
+    { to: store.spaceId ? `${base}/home` : base, label: "首页", icon: "home", exact: true },
+    { to: `${base}/explore`, label: "探索", icon: "compass" },
+    { to: `${base}/plans`, label: "计划", icon: "calendar" },
+    { to: `${base}/records`, label: "记录", icon: "notebook" },
+    { to: `${base}/me`, label: "我的", icon: "user" },
+  ];
+});
 </script>
 
 <template>

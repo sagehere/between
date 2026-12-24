@@ -30,12 +30,15 @@ const form = reactive({
   boundaries: "",
   checklistText: "",
   activities: [] as string[],
-  roleChoice: "me_lead",
+  participantIds: [] as number[],
+  roleMode: "co",
+  leadId: 0,
 });
 
-const partner = computed<any | null>(() => (store.space?.members || []).find((m: any) => m.id !== store.user?.id) || null);
 const memberCount = computed(() => store.space?.members?.length || 0);
-const partnerName = computed(() => partner.value?.display_name || "伴侣");
+const selectedParticipants = computed<any[]>(() =>
+  (store.space?.members || []).filter((m: any) => form.participantIds.includes(m.id)),
+);
 
 const filteredCreatives = computed<any[]>(() => {
   const needle = activitySearch.value.trim().toLowerCase();
@@ -58,10 +61,10 @@ function fillFromPlan(plan: any) {
   form.checklistText = (plan.checklist || []).join("\n");
   form.activities = (plan.activities || []).map((a: any) => a.creative_id).filter((id: any) => typeof id === "string");
   const myRole = plan.my_role;
-  const allCo = (plan.participants || []).every((p: any) => p.role === "co");
-  if (allCo || myRole === "co") form.roleChoice = "co";
-  else if (myRole === "lead") form.roleChoice = "me_lead";
-  else form.roleChoice = "partner_lead";
+  form.participantIds = (plan.participants || []).map((p: any) => p.id);
+  const leader = (plan.participants || []).find((p: any) => p.role === "lead");
+  form.roleMode = leader ? "lead" : "co";
+  form.leadId = leader?.id || store.user?.id || 0;
   initialVersion.value = plan.version;
 }
 
@@ -107,6 +110,9 @@ async function load() {
       }
       fillFromPlan(plan);
     } else {
+      form.participantIds = (store.space?.members || []).map((m: any) => m.id);
+      form.roleMode = "co";
+      form.leadId = store.user?.id || 0;
       const topicQuery = typeof route.query.topic === "string" ? route.query.topic : "";
       if (topicQuery && topics.value.some((t: any) => t.id === topicQuery)) form.topic_id = topicQuery;
       if (route.query.draft === "ai") applyStoredDraft(true);
@@ -132,12 +138,11 @@ function removeActivity(id: string) {
 }
 
 function rolesPayload(): Record<string, string> {
-  const me = store.user.id;
-  const other = partner.value?.id;
-  if (!other) return {};
-  if (form.roleChoice === "me_lead") return { [me]: "lead", [other]: "follow" };
-  if (form.roleChoice === "partner_lead") return { [me]: "follow", [other]: "lead" };
-  return { [me]: "co", [other]: "co" };
+  const roles: Record<string, string> = {};
+  for (const id of form.participantIds) {
+    roles[String(id)] = form.roleMode === "lead" && id === Number(form.leadId) ? "lead" : form.roleMode === "lead" ? "follow" : "co";
+  }
+  return roles;
 }
 
 async function generateAiDraft() {
@@ -164,8 +169,12 @@ async function save() {
     formError.value = "请先填写计划标题";
     return;
   }
-  if (memberCount.value < 2) {
-    formError.value = "需要伴侣先加入空间后才能创建计划";
+  if (form.participantIds.length < 2) {
+    formError.value = "计划至少需要选择两名当前成员参与";
+    return;
+  }
+  if (form.roleMode === "lead" && !form.participantIds.includes(Number(form.leadId))) {
+    formError.value = "请从参与者中选择一位主导方";
     return;
   }
   if (form.title.trim().length > 100) {
@@ -181,20 +190,21 @@ async function save() {
     boundaries: form.boundaries.trim(),
     checklist: splitLines(form.checklistText),
     roles: rolesPayload(),
+    participant_ids: form.participantIds,
   };
   saving.value = true;
   try {
     if (editingId.value) {
       const data = await put(`/api/plans/${encodeURIComponent(editingId.value)}`, { ...body, version: initialVersion.value });
       if (data.version > initialVersion.value) {
-        toast(`已保存为第 ${data.version} 版。原有确认全部失效，请双方重新确认。`, "success", 4200);
+        toast(`已保存为第 ${data.version} 版。原有确认全部失效，请所有参与者重新确认。`, "success", 4200);
       } else {
         toast("计划内容没有变化。", "info");
       }
       await router.push(`/plans/${data.id}`);
     } else {
       const data = await post("/api/plans", body);
-      toast("计划已创建。请你们分别确认分工与内容。", "success");
+      toast("计划已创建。请所有参与者分别确认分工与内容。", "success");
       await router.push(`/plans/${data.id}`);
     }
   } catch (e: any) {
@@ -215,7 +225,7 @@ async function save() {
       <div>
         <p class="eyebrow">{{ editingId ? "修改计划" : "新建计划" }}</p>
         <h1 class="page-title">{{ editingId ? "一起重新商量这一版" : "一起写下今晚的约定" }}</h1>
-        <p class="page-sub">分工、活动与边界都可以慢慢商量。保存后，需要你们各自用自己的账号确认同一版计划。</p>
+        <p class="page-sub">选择这次参与的成员，商量分工、活动与边界。保存后，需要每位参与者用自己的账号确认同一版计划。</p>
       </div>
     </div>
 
@@ -229,11 +239,11 @@ async function save() {
     <template v-else>
       <div v-if="memberCount < 2" class="notice notice-gold mb-16">
         <Icon name="heart" :size="18" />
-        <div><strong>还差伴侣加入</strong> · 先把邀请码交给你的伴侣，加入后你们就可以一起创建计划。<RouterLink to="/me" class="link">查看邀请码</RouterLink></div>
+        <div><strong>还差成员加入</strong> · 先在空间管理中邀请成员，至少两人才能创建计划。<RouterLink :to="`/s/${store.spaceId}/settings`" class="link">空间管理</RouterLink></div>
       </div>
       <div v-if="editingId" class="notice notice-gold mb-16">
         <Icon name="refresh" :size="18" />
-        <div><strong>修改会使原有确认全部失效。</strong> 无论改的是角色、活动内容、活动时间、边界还是准备清单，双方都需要重新确认第 {{ initialVersion + 1 }} 版，并在开始前再次确认。如果计划已经开始，请先在详情页暂停。</div>
+        <div><strong>修改会使原有确认全部失效。</strong> 无论改的是参与者、角色、活动内容、活动时间、边界还是准备清单，所有参与者都需要重新确认第 {{ initialVersion + 1 }} 版，并在开始前再次确认。如果计划已经开始，请先在详情页暂停。</div>
       </div>
 
       <form class="plan-form" @submit.prevent="save">
@@ -265,25 +275,32 @@ async function save() {
         </section>
 
         <section class="card form-section">
-          <h2 class="form-section-title"><span class="step-no">02</span> 这一次的角色分工</h2>
-          <p class="form-hint">每份计划单独选择，角色不固定在账号上。主导方负责带领与照顾氛围，配合方仍保留随时说停的权利。</p>
-          <div class="role-options">
-            <label class="role-option" :class="{ active: form.roleChoice === 'me_lead' }">
-              <input v-model="form.roleChoice" type="radio" value="me_lead" name="role" />
-              <span class="role-icon"><Icon name="star" :size="20" /></span>
-              <span><strong>我来主导</strong><small>{{ store.user.display_name }} 主导方 · {{ partnerName }} 配合方</small></span>
-            </label>
-            <label class="role-option" :class="{ active: form.roleChoice === 'partner_lead' }">
-              <input v-model="form.roleChoice" type="radio" value="partner_lead" name="role" />
-              <span class="role-icon"><Icon name="feather" :size="20" /></span>
-              <span><strong>{{ partnerName }} 来主导</strong><small>{{ partnerName }} 主导方 · {{ store.user.display_name }} 配合方</small></span>
-            </label>
-            <label class="role-option" :class="{ active: form.roleChoice === 'co' }">
-              <input v-model="form.roleChoice" type="radio" value="co" name="role" />
-              <span class="role-icon"><Icon name="handshake" :size="20" /></span>
-              <span><strong>共同策划</strong><small>两个人一起决定内容与节奏，不设主导方</small></span>
+          <h2 class="form-section-title"><span class="step-no">02</span> 参与者与角色分工</h2>
+          <p class="form-hint">只邀请这次实际参与的人。只有参与者能看到计划内容并确认；加入者看不到加入前的版本。</p>
+          <div class="participant-options">
+            <label v-for="member in store.space?.members || []" :key="member.id" class="role-option" :class="{ active: form.participantIds.includes(member.id) }">
+              <input v-model="form.participantIds" type="checkbox" :value="member.id" :disabled="member.id === store.user?.id" />
+              <span><strong>{{ member.display_name }}</strong><small>{{ member.is_owner ? "所有者" : "成员" }}</small></span>
             </label>
           </div>
+          <div v-if="selectedParticipants.length >= 2" class="role-options">
+            <label class="role-option" :class="{ active: form.roleMode === 'co' }">
+              <input v-model="form.roleMode" type="radio" value="co" name="role-mode" />
+              <span class="role-icon"><Icon name="handshake" :size="20" /></span>
+              <span><strong>共同策划</strong><small>所有参与者一起决定内容与节奏，不设主导方</small></span>
+            </label>
+            <label class="role-option" :class="{ active: form.roleMode === 'lead' }">
+              <input v-model="form.roleMode" type="radio" value="lead" name="role-mode" />
+              <span class="role-icon"><Icon name="star" :size="20" /></span>
+              <span><strong>一位主导，其余配合</strong><small>主导方照顾氛围，每位配合方都保留随时说停的权利</small></span>
+            </label>
+          </div>
+          <label v-if="form.roleMode === 'lead' && selectedParticipants.length >= 2" class="field mt-12">
+            <span class="label">主导方</span>
+            <select v-model.number="form.leadId">
+              <option v-for="member in selectedParticipants" :key="member.id" :value="member.id">{{ member.display_name }}</option>
+            </select>
+          </label>
         </section>
 
         <section class="card form-section">
@@ -337,7 +354,7 @@ async function save() {
           <div class="row between wrap">
             <div>
               <h2 class="form-section-title no-margin"><span class="step-no">✦</span> 让 AI 起草一份草案 <small>可选</small></h2>
-              <p class="form-hint no-margin">双方授权共同兴趣后，草案才会加入双方都感兴趣的匹配创意。草案不会自动保存或确认。</p>
+              <p class="form-hint no-margin">所有相关成员授权共同兴趣后，草案才会加入共同匹配的创意。草案不会自动保存或确认。</p>
             </div>
             <button type="button" class="btn btn-soft btn-sm" @click="showAi = !showAi">
               <Icon name="sparkle" :size="15" /> {{ showAi ? "收起" : "展开起草" }}
@@ -357,9 +374,9 @@ async function save() {
         <div v-if="formError" class="error-text form-error" role="alert"><Icon name="alert" :size="16" /> {{ formError }}</div>
         <div class="form-actions">
           <RouterLink :to="editingId ? `/plans/${editingId}` : '/plans'" class="btn btn-ghost">取消</RouterLink>
-          <button type="submit" class="btn btn-primary btn-lg" :disabled="saving || memberCount < 2">
+          <button type="submit" class="btn btn-primary btn-lg" :disabled="saving || form.participantIds.length < 2">
             <span v-if="saving" class="spinner"></span><Icon v-else name="save" :size="17" />
-            {{ saving ? "保存中…" : editingId ? "保存修改并重新确认" : "保存计划，等待双方确认" }}
+            {{ saving ? "保存中…" : editingId ? "保存修改并重新确认" : "保存计划，等待参与者确认" }}
           </button>
         </div>
       </form>
@@ -368,6 +385,7 @@ async function save() {
 </template>
 
 <style scoped>
+.participant-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin: 12px 0; }
 .plan-form { display: flex; flex-direction: column; gap: 14px; }
 .form-section { padding: 20px; }
 .form-section-title {

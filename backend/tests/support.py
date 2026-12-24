@@ -68,6 +68,15 @@ class Env:
             ai_model=settings.ai_model,
             ai_timeout=settings.ai_timeout,
             ai_transport=settings.ai_transport,
+            wechat_app_id=settings.wechat_app_id,
+            wechat_app_secret=settings.wechat_app_secret,
+            wechat_template_id=settings.wechat_template_id,
+            wechat_redirect_uri=settings.wechat_redirect_uri,
+            public_base_url=settings.public_base_url,
+            wechat_timeout=settings.wechat_timeout,
+            wechat_transport=settings.wechat_transport,
+            notification_worker_enabled=settings.notification_worker_enabled,
+            notification_poll_seconds=settings.notification_poll_seconds,
         )
         kwargs.update(overrides)
         app = create_app(Settings(**kwargs))

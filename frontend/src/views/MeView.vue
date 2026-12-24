@@ -14,14 +14,10 @@ const history = ref<any[]>([]);
 const loading = ref(true);
 const error = ref("");
 const busyCategory = ref("");
-const copying = ref(false);
-
 const initial = computed(() => (store.user?.display_name || "月").slice(0, 1));
-const partner = computed<any | null>(
-  () => (store.space?.members || []).find((m: any) => m.id !== store.user?.id) || null,
+const otherMembers = computed<any[]>(
+  () => (store.space?.members || []).filter((m: any) => m.id !== store.user?.id),
 );
-const inviteCode = computed(() => store.space?.invite_code || "");
-const spaceFull = computed(() => store.space?.full === true || (store.space?.members?.length || 0) >= 2);
 const usableCount = computed(() => (consents.value?.categories || []).filter((c: any) => c.usable).length);
 
 async function load() {
@@ -54,9 +50,9 @@ onMounted(async () => {
 
 function consentState(cat: any): string {
   if (cat.scope === "personal") return cat.allowed ? "已生效 · 只使用你自己的数据" : "未授权";
-  if (!cat.allowed && cat.partner_allowed) return "伴侣已授权，等待你决定";
-  if (cat.allowed && cat.partner_allowed) return "已生效 · 双方均已授权";
-  if (cat.allowed && !cat.partner_allowed) return "等待伴侣也授权";
+  if (!cat.allowed && cat.partner_allowed) return "其他成员已授权，等待你决定";
+  if (cat.allowed && cat.partner_allowed) return "已生效 · 所有相关成员均已授权";
+  if (cat.allowed && !cat.partner_allowed) return "等待其他成员也授权";
   return "未授权";
 }
 
@@ -73,18 +69,6 @@ async function toggleConsent(cat: any) {
   }
 }
 
-async function copyInvite() {
-  if (!inviteCode.value || copying.value) return;
-  copying.value = true;
-  try {
-    await navigator.clipboard.writeText(inviteCode.value);
-    toast("邀请码已复制", "success");
-  } catch {
-    toast("请长按或手动选择邀请码复制", "info");
-  } finally {
-    copying.value = false;
-  }
-}
 
 async function doLogout() {
   if (!window.confirm("确定退出登录吗？")) return;
@@ -117,30 +101,11 @@ async function doLogout() {
         <div class="grow">
           <div class="row wrap">
             <h2 class="profile-name">{{ store.user.display_name }}</h2>
-            <span v-if="store.user.is_admin" class="tag tag-gold"><Icon name="star" :size="11" /> 小空间管理员</span>
+            <span v-if="store.user.is_admin" class="tag tag-gold"><Icon name="star" :size="11" /> 站点内容管理员</span>
           </div>
-          <p class="small muted mt-4">用户名：{{ store.user.username }} · {{ partner ? `与 ${partner.display_name} 共享这个小空间` : "等待伴侣加入" }}</p>
-          <p class="small faint mt-4">{{ store.space?.name || "我们的小空间" }} · {{ store.space?.members?.length || 1 }} / 2 位成员</p>
-        </div>
-      </section>
-
-      <section v-if="!spaceFull && inviteCode" class="card invite-card">
-        <div class="icon-box"><Icon name="heart" :size="20" /></div>
-        <div class="grow">
-          <h3>邀请你的伴侣加入</h3>
-          <p class="small muted">把邀请码交给伴侣，在欢迎页选择「使用邀请码加入」。加入后邀请码立即失效，空间只属于你们两个人。</p>
-          <div class="invite-code-row">
-            <span class="invite-code">{{ inviteCode }}</span>
-            <button type="button" class="btn btn-primary btn-sm" @click="copyInvite"><Icon name="copy" :size="14" /> 复制邀请码</button>
-          </div>
-          <p class="small faint mt-8">邀请码只显示给首位创建者。请通过你们信任的私下方式交给伴侣。</p>
-        </div>
-      </section>
-      <section v-else-if="spaceFull" class="card invite-card compact">
-        <div class="icon-box green"><Icon name="lock" :size="19" /></div>
-        <div class="grow">
-          <h3>你们的小空间已经完整</h3>
-          <p class="small muted">这个空间只有 {{ store.user.display_name }} 和 {{ partner?.display_name || "伴侣" }} 两个成员，邀请码已失效，不再接受第三个人加入。</p>
+          <p class="small muted mt-4">用户名：{{ store.user.username }} · {{ otherMembers.length ? `与其他 ${otherMembers.length} 位成员共享这个空间` : "这是你目前独自在的空间" }}</p>
+          <p class="small faint mt-4">{{ store.space?.name || "小空间" }} · {{ store.space?.member_count || 1 }} / {{ store.space?.max_members || 2 }} 位成员</p>
+          <p class="small mt-8"><RouterLink :to="`/s/${store.spaceId}/settings`" class="link">空间管理</RouterLink> · <RouterLink :to="`/s/${store.spaceId}/guides`" class="link">我的玩法指导</RouterLink> · <RouterLink to="/account" class="link">账号与微信通知</RouterLink></p>
         </div>
       </section>
 
@@ -165,21 +130,21 @@ async function doLogout() {
         </div>
         <div class="consent-summary">
           本轮可用：<strong>{{ usableCount }}</strong> / {{ consents?.categories?.length || 0 }} 类摘要
-          <span class="faint"> · 共同类别需要双方都授权；私人日记原文永不发送。分享给伴侣不会自动授权 AI。</span>
+          <span class="faint"> · 共同类别需要所有相关成员都授权；私人日记原文永不发送。分享给其他成员不会自动授权 AI。</span>
         </div>
         <div class="consent-list">
           <article v-for="cat in consents?.categories || []" :key="cat.key" class="consent-card card" :class="{ allowed: cat.allowed, usable: cat.usable }">
             <div class="grow">
               <div class="row wrap">
                 <h3>{{ cat.label }}</h3>
-                <span class="tag" :class="cat.scope === 'joint' ? 'tag-lilac' : 'tag-muted'">{{ cat.scope === "joint" ? "共同类别 · 需双方授权" : "仅自己 · 只需你授权" }}</span>
+                <span class="tag" :class="cat.scope === 'joint' ? 'tag-lilac' : 'tag-muted'">{{ cat.scope === "joint" ? "共同类别 · 需所有相关成员授权" : "仅自己 · 只需你授权" }}</span>
                 <span v-if="cat.usable" class="tag tag-green">当前可用于 AI</span>
               </div>
               <p class="consent-desc">{{ cat.description }}</p>
               <div class="consent-state-row">
                 <span class="consent-state" :class="{ active: cat.usable, waiting: cat.allowed && !cat.usable }">{{ consentState(cat) }}</span>
                 <span v-if="cat.scope === 'joint' && consents?.partner_present" class="small faint">
-                  你的选择：{{ cat.allowed ? "允许" : "不允许" }} · 伴侣：{{ cat.partner_allowed ? "允许" : "不允许" }}
+                  你的选择：{{ cat.allowed ? "允许" : "不允许" }} · 其他成员：{{ cat.partner_allowed ? "均允许" : "尚未全部允许" }}
                 </span>
               </div>
             </div>
@@ -196,7 +161,7 @@ async function doLogout() {
           </article>
         </div>
         <p class="small faint consent-foot">
-          <Icon name="info" :size="13" /> 共同兴趣只包含双方匹配后的主题；已分享的复盘只包含作者主动勾选分享的字段；已分享的日记只包含主动复制到共同时间线的片段。私人日记原文、未分享的评分与单项偏好永远不会进入授权摘要。
+          <Icon name="info" :size="13" /> 共同兴趣只包含所有当前成员明确匹配后的主题；已分享的复盘只包含作者主动勾选分享的字段；已分享的日记只包含主动复制到共同时间线的片段。私人日记原文、未分享的评分与单项偏好永远不会进入授权摘要。
         </p>
       </section>
 

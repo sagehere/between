@@ -295,6 +295,7 @@ def insert_content(
     item_id: str | None = None,
     is_builtin: int = 0,
     sort_order: int | None = None,
+    space_id: int | None = None,
 ) -> str:
     ts = now_iso()
     item_id = item_id or _new_id(kind)
@@ -324,12 +325,12 @@ def insert_content(
     elif kind == "topics":
         db.execute(
             """
-            INSERT INTO topics(id, title, category, intro, caution, discussion, lesson_ids, sort_order,
+            INSERT INTO topics(id, space_id, title, category, intro, caution, discussion, lesson_ids, sort_order,
                 is_builtin, is_published, ai_assisted, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
-                item_id, data["title"], data["category"], data["intro"], data["caution"], data["discussion"],
+                item_id, space_id, data["title"], data["category"], data["intro"], data["caution"], data["discussion"],
                 json.dumps(data["lesson_ids"], ensure_ascii=False), sort_order, is_builtin,
                 1 if data["is_published"] else 0, 1 if data["ai_assisted"] else 0, ts, ts,
             ),
@@ -337,12 +338,12 @@ def insert_content(
     elif kind == "creatives":
         db.execute(
             """
-            INSERT INTO creatives(id, title, description, topic_ids, category, intensity, caution, tags,
+            INSERT INTO creatives(id, space_id, title, description, topic_ids, category, intensity, caution, tags,
                 ai_assisted, is_builtin, is_published, sort_order, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
-                item_id, data["title"], data["description"], json.dumps(data["topic_ids"], ensure_ascii=False),
+                item_id, space_id, data["title"], data["description"], json.dumps(data["topic_ids"], ensure_ascii=False),
                 data["category"], data["intensity"], data["caution"],
                 json.dumps(data["tags"], ensure_ascii=False), 1 if data["ai_assisted"] else 0, is_builtin,
                 1 if data["is_published"] else 0, sort_order, ts, ts,
@@ -432,7 +433,7 @@ def validate_references(
         if missing:
             raise ContentError(f"课程引用不存在：{', '.join(missing)}")
     if kind == "creatives":
-        existing = (set() if only_incoming else {r["id"] for r in db.execute("SELECT id FROM topics").fetchall()}) | incoming
+        existing = (set() if only_incoming else {r["id"] for r in db.execute("SELECT id FROM topics WHERE space_id IS NULL").fetchall()}) | incoming
         missing = [tid for tid in data["topic_ids"] if tid not in existing]
         if missing:
             raise ContentError(f"主题引用不存在：{', '.join(missing)}")
@@ -468,7 +469,8 @@ def export_library(db: sqlite3.Connection) -> dict:
     }
     table_kind = {"lessons": "lessons", "topics": "topics", "creatives": "creatives", "review_templates": "templates"}
     for table, kind in table_kind.items():
-        rows = db.execute(f"SELECT * FROM {table} ORDER BY sort_order, id").fetchall()
+        where = " WHERE space_id IS NULL" if table in ("topics", "creatives") else ""
+        rows = db.execute(f"SELECT * FROM {table}{where} ORDER BY sort_order, id").fetchall()
         for row in rows:
             item = editable_content(kind, row)
             item["id"] = row["id"]
@@ -512,6 +514,8 @@ def import_library(db: sqlite3.Connection, payload: dict, mode: str, actor_name:
             reference_ids = {item_id for item_id, _ in incoming["topics"]}
         for item_id, raw in incoming[kind]:
             existing_row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
+            if existing_row and kind in ("topics", "creatives") and existing_row["space_id"] is not None:
+                raise ContentError("该 ID 属于空间自定义内容，不能在全局库中覆盖")
             existing = editable_content(kind, existing_row) if existing_row else None
             data = normalize_content(kind, raw, existing)
             validate_references(
@@ -527,7 +531,10 @@ def import_library(db: sqlite3.Connection, payload: dict, mode: str, actor_name:
     try:
         if mode == "replace":
             for table in ("review_templates", "creatives", "topics", "lessons"):
-                db.execute(f"DELETE FROM {table}")
+                if table in ("creatives", "topics"):
+                    db.execute(f"DELETE FROM {table} WHERE space_id IS NULL")
+                else:
+                    db.execute(f"DELETE FROM {table}")
         counts = {}
         # Insert order: lessons, topics, creatives, templates
         for kind in ("lessons", "topics", "creatives", "templates"):
@@ -541,6 +548,7 @@ def import_library(db: sqlite3.Connection, payload: dict, mode: str, actor_name:
                         db, kind, data, actor_name,
                         item_id=item_id,
                         is_builtin=1 if raw.get("is_builtin") else 0,
+                        space_id=None,
                         sort_order=int(raw.get("sort_order") or 0) or None,
                     )
                 counts[kind] += 1

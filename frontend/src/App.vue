@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { openAssistant, store } from "./store";
 import BottomNav from "./components/BottomNav.vue";
 import AssistantPanel from "./components/AssistantPanel.vue";
@@ -8,11 +8,17 @@ import ToastHost from "./components/ToastHost.vue";
 import Icon from "./components/Icon.vue";
 
 const route = useRoute();
+const router = useRouter();
 const shell = computed(() => !!store.user && route.meta.public !== true);
 const initial = computed(() => (store.user?.display_name || "月").slice(0, 1));
 const viewKey = computed(() =>
-  route.name === "explore" || route.name === "records" ? String(route.name) : route.fullPath,
+  `${store.spaceId || 0}:${route.name === "explore" || route.name === "records" ? String(route.name) : route.fullPath}`,
 );
+
+function switchSpace(event: Event) {
+  const id = Number((event.target as HTMLSelectElement).value);
+  if (id && id !== store.spaceId) router.push(`/s/${id}/home`);
+}
 </script>
 
 <template>
@@ -25,14 +31,21 @@ const viewKey = computed(() =>
   <div v-else-if="shell" class="app-shell">
     <header class="topbar">
       <div class="topbar-inner">
-        <RouterLink to="/" class="brand" aria-label="之间 · 返回首页">
+        <RouterLink :to="store.space ? `/s/${store.spaceId}/home` : '/account'" class="brand" aria-label="之间 · 返回首页">
           <span class="brand-name">之间</span>
           <span class="brand-sub">Between</span>
         </RouterLink>
-        <RouterLink to="/me" class="user-chip" aria-label="打开我的">
+        <div v-if="store.space" class="top-space">
+          <select :value="store.spaceId" aria-label="切换空间" @change="switchSpace">
+            <option v-for="item in store.spaces" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
+          <RouterLink :to="`/s/${store.spaceId}/settings`" class="top-link">空间</RouterLink>
+        </div>
+        <RouterLink :to="store.space ? `/s/${store.spaceId}/me` : '/account'" class="user-chip" aria-label="打开我的">
           <span class="avatar-sm">{{ initial }}</span>
           <span class="user-chip-name">{{ store.user.display_name }}</span>
         </RouterLink>
+        <RouterLink to="/account" class="top-account-link">账号</RouterLink>
       </div>
     </header>
 
@@ -45,7 +58,7 @@ const viewKey = computed(() =>
     </main>
 
     <button
-      v-if="!store.assistantOpen"
+      v-if="store.space && !store.assistantOpen"
       class="assistant-fab"
       type="button"
       aria-label="打开之间助手"
@@ -56,8 +69,8 @@ const viewKey = computed(() =>
       <Icon name="sparkle" :size="27" :stroke-width="1.5" />
     </button>
 
-    <BottomNav />
-    <AssistantPanel />
+    <BottomNav v-if="store.space" />
+    <AssistantPanel v-if="store.space" :key="store.spaceId" />
   </div>
 
   <RouterView v-else />
@@ -110,6 +123,22 @@ const viewKey = computed(() =>
     0 0 34px rgba(245, 194, 100, 0.55),
     inset 0 1px 3px rgba(255, 255, 255, 0.65);
   transition: transform 0.2s ease, box-shadow 0.25s ease;
+}
+
+.top-space { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; }
+.top-space select {
+  max-width: 130px; padding: 5px 24px 5px 9px; border-radius: 999px; color: #f5e8cf;
+  background: rgba(13, 12, 35, .72); border: 1px solid var(--line); font-size: 12px;
+}
+.top-link, .top-account-link {
+  color: var(--muted); font-size: 12px; white-space: nowrap; padding: 5px 6px; border-radius: 8px;
+}
+.top-link:hover, .top-account-link:hover { color: var(--gold); }
+@media (max-width: 560px) {
+  .top-space select { max-width: 82px; }
+  .top-link, .top-account-link, .user-chip-name { display: none; }
+  .top-space { margin-left: 0; }
+  .topbar-inner { gap: 5px; }
 }
 .assistant-fab:hover {
   transform: translateY(-2px) scale(1.04);

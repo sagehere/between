@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from ..deps import get_current_user, get_db
+from ..library import get_visible_creative, get_visible_topic, visible_creative_rows, visible_topic_rows
 from ..services import (
     serialize_creative,
     serialize_lesson,
@@ -14,7 +15,7 @@ from ..services import (
 )
 from ..utc import now_iso
 
-router = APIRouter(prefix="/api", tags=["content"])
+router = APIRouter(tags=["content"])
 
 
 class ProgressBody(BaseModel):
@@ -101,7 +102,7 @@ def list_creatives(
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
-    rows = db.execute("SELECT * FROM creatives WHERE is_published = 1 ORDER BY sort_order, id").fetchall()
+    rows = visible_creative_rows(db, user["space_id"])
     items = [serialize_creative(row) for row in rows]
     categories = []
     for item in items:
@@ -123,6 +124,18 @@ def list_creatives(
     return {"items": items, "categories": categories, "total": len(items)}
 
 
+@router.get("/creatives/{creative_id}")
+def get_creative(
+    creative_id: str,
+    user: dict = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    row = get_visible_creative(db, int(user["space_id"]), creative_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="创意不存在或已隐藏")
+    return serialize_creative(row)
+
+
 @router.get("/review-templates")
 def list_templates(
     user: sqlite3.Row = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db)
@@ -137,10 +150,22 @@ def list_templates(
 def list_topics(
     user: sqlite3.Row = Depends(get_current_user), db: sqlite3.Connection = Depends(get_db)
 ) -> dict:
-    rows = db.execute("SELECT * FROM topics WHERE is_published = 1 ORDER BY sort_order, id").fetchall()
+    rows = visible_topic_rows(db, user["space_id"])
     items = [serialize_topic(row) for row in rows]
     categories = []
     for item in items:
         if item["category"] not in categories:
             categories.append(item["category"])
     return {"items": items, "categories": categories}
+
+
+@router.get("/topics/{topic_id}")
+def get_topic(
+    topic_id: str,
+    user: dict = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
+    row = get_visible_topic(db, int(user["space_id"]), topic_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="主题不存在或已隐藏")
+    return serialize_topic(row)

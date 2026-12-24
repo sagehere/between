@@ -28,9 +28,25 @@ export async function api<T = any>(path: string, options: ApiOptions = {}): Prom
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
+  let requestPath = path;
+  const spaceMatch = window.location.pathname.match(/^\/s\/(\d+)(?:\/|$)/);
+  const exempt = [
+    "/api/auth", "/api/admin", "/api/spaces", "/api/invitations",
+    "/api/push", "/api/health", "/api/wechat",
+  ];
+  if (
+    spaceMatch &&
+    path.startsWith("/api/") &&
+    !exempt.some((prefix) => path === prefix || path.startsWith(prefix + "/") || path.startsWith(prefix + "?"))
+  ) {
+    const split = path.indexOf("?");
+    const tail = split === -1 ? path.slice(4) : path.slice(4, split);
+    const query = split === -1 ? "" : path.slice(split);
+    requestPath = `/api/spaces/${spaceMatch[1]}${tail}${query}`;
+  }
   let res: Response;
   try {
-    res = await fetch(path, init);
+    res = await fetch(requestPath, init);
   } catch (e: any) {
     if (e?.name === "AbortError") throw e;
     throw new ApiError(0, "网络连接失败，请检查网络后再试");

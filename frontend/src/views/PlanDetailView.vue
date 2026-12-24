@@ -25,29 +25,33 @@ const reviewsLoading = ref(false);
 
 const me = computed(() => store.user?.id);
 const partnerName = computed(() => {
-  const other = plan.value?.participants?.find((p: any) => p.id !== me.value);
-  return other?.display_name || "对方";
+  const others = (plan.value?.participants || []).filter((p: any) => p.id !== me.value);
+  return others.map((p: any) => p.display_name).join("、") || "其他参与者";
 });
-const bothAgreed = computed(() => (plan.value?.confirmations?.agree?.length || 0) === 2);
-const bothReady = computed(() => (plan.value?.confirmations?.ready?.length || 0) === 2);
+const bothAgreed = computed(() =>
+  (plan.value?.confirmations?.agree?.length || 0) >= (plan.value?.participant_count || 2),
+);
+const bothReady = computed(() =>
+  (plan.value?.confirmations?.ready?.length || 0) >= (plan.value?.participant_count || 2),
+);
 const topicTitle = computed(() => {
   const found = topics.value.find((t: any) => t.id === plan.value?.topic_id);
   return found ? `${found.category} · ${found.title}` : "";
 });
 
 const stateMessages: Record<string, string> = {
-  negotiating: "等待你们分别确认同一版计划。两个人都用自己的账号确认后，才会显示「计划已商定」。",
-  agreed: "计划已商定。正式开始时，还需要你们各自再次确认此刻仍愿意参与。",
-  ready: "双方当前愿意开始。任何一方仍可撤回确认，也可以由任意一方点击「开始探索」。",
-  in_progress: "探索正在进行中。如果任何一方想停下来，可以直接暂停或取消；结束后请各自填写复盘。",
-  paused: "计划已暂停。暂停不需要理由；恢复后需要双方重新进行开始前确认。",
+  negotiating: "等待所有参与者分别确认同一版计划。都用各自账号确认后，才会显示「计划已商定」。",
+  agreed: "计划已商定。正式开始时，还需要所有参与者再次确认此刻仍愿意参与。",
+  ready: "所有参与者当前愿意开始。任何人都可以撤回确认，也可以点击「开始探索」。",
+  in_progress: "探索正在进行中。任何人想停下来，都可以直接暂停或取消；结束后请各自填写复盘。",
+  paused: "计划已暂停。暂停不需要理由；恢复后需要所有参与者重新进行开始前确认。",
   ended: "这次探索已结束。你们可以各自独立填写复盘，并逐项选择愿意分享的内容。",
   cancelled: "这份计划已取消，不能在原计划上继续。情况有变时，可以重新商量一份新的计划。",
 };
 const stateMessage = computed(() => {
   if (!plan.value) return "";
   if (plan.value.state === "negotiating" && plan.value.version > 1) {
-    return "计划已被修改，原有两轮确认全部失效。请双方查看最新版本，重新确认分工、活动与边界。";
+    return "计划已被修改，原有两轮确认全部失效。请所有参与者查看最新版本，重新确认分工、活动与边界。";
   }
   return stateMessages[plan.value.state] || "";
 });
@@ -398,9 +402,9 @@ async function saveReview(submit: boolean) {
 
       <!-- confirmation -->
       <section class="card confirm-card">
-        <p class="eyebrow"><Icon name="shield" :size="14" /> 双方确认</p>
-        <h2 class="detail-heading big">只有你们各自能确认自己的意愿</h2>
-        <p class="small muted confirm-lead">确认分两轮，都针对当前的第 {{ plan.version }} 版。任何一方都不能代替另一方确认；撤回、暂停或取消随时有效。</p>
+        <p class="eyebrow"><Icon name="shield" :size="14" /> 参与者确认</p>
+        <h2 class="detail-heading big">每个人只能确认自己的意愿</h2>
+        <p class="small muted confirm-lead">确认分两轮，都针对当前的第 {{ plan.version }} 版。任何人都不能代替别人确认；撤回、暂停或取消随时有效。</p>
 
         <div class="confirm-grid">
           <div class="confirm-round" :class="{ active: plan.state === 'negotiating', complete: bothAgreed && plan.state !== 'negotiating' }">
@@ -435,7 +439,7 @@ async function saveReview(submit: boolean) {
               <span class="round-num">2</span>
               <div>
                 <h3>开始前，再次确认此刻愿意</h3>
-                <p>双方分别确认自己现在仍然愿意参与，才会显示「双方当前愿意开始」。</p>
+                <p>所有参与者分别确认自己现在仍然愿意参与，才会显示可以开始。</p>
               </div>
             </div>
             <div class="person-checks">
@@ -452,7 +456,7 @@ async function saveReview(submit: boolean) {
               <button v-if="plan.can.withdraw_ready" type="button" class="btn btn-ghost btn-sm" :disabled="!!busy" @click="act('withdraw-ready')">
                 撤回我的再次确认
               </button>
-              <span v-if="plan.state === 'negotiating'" class="small faint round-note">双方先完成第一轮确认后可用</span>
+              <span v-if="plan.state === 'negotiating'" class="small faint round-note">所有参与者先完成第一轮确认后可用</span>
               <span v-else-if="plan.state === 'agreed' && plan.my_confirmations.ready" class="small muted round-note">等待 {{ partnerName }} 确认</span>
               <span v-else-if="plan.state === 'paused'" class="small faint round-note">恢复计划后才能再次确认</span>
               <span v-else-if="plan.state === 'cancelled' || plan.state === 'ended'" class="small faint round-note">当前状态不需要确认</span>
@@ -593,8 +597,8 @@ async function saveReview(submit: boolean) {
           </div>
 
           <div class="averages">
-            <h3 class="sub-heading"><Icon name="layers" :size="16" /> 双方已分享评分的平均分</h3>
-            <p class="small faint">只统计双方都明确勾选分享的评分。未分享的评分不计入，也不会被平均分透露。</p>
+            <h3 class="sub-heading"><Icon name="layers" :size="16" /> 参与者已分享评分的平均分</h3>
+            <p class="small faint">只统计大家明确勾选分享的评分。未分享的评分不计入，也不会被平均分透露。</p>
             <div v-if="reviewData.shared_averages.length" class="averages-list">
               <div v-for="avg in reviewData.shared_averages" :key="avg.key" class="average-item">
                 <div class="row between">
@@ -605,7 +609,7 @@ async function saveReview(submit: boolean) {
                 <span class="small faint">基于 {{ avg.count }} 条已分享评分</span>
               </div>
             </div>
-            <p v-else class="empty-inline">还没有双方都愿意分享的评分。</p>
+            <p v-else class="empty-inline">还没有参与者愿意分享的评分。</p>
           </div>
         </template>
       </section>

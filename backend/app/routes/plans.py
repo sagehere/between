@@ -10,9 +10,13 @@ from pydantic import BaseModel, Field
 from ..badges import evaluate_badges
 from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db
+from ..library import get_visible_creative, get_visible_topic
+from ..push_service import notify_plan
 from ..services import (
     ROLE_LABELS,
     STATE_LABELS,
+    active_participant_ids,
+    active_participants,
     compute_change_flags,
     get_current_confirmations,
     get_roles,
@@ -27,10 +31,11 @@ from ..services import (
     serialize_plan_brief,
     serialize_plan_detail,
     serialize_template,
+    participant_joined_version,
 )
-from ..utc import normalize_optional_iso, now_iso
+from ..utc import normalize_optional_iso, now_iso, parse_dt
 
-router = APIRouter(prefix="/api/plans", tags=["plans"])
+router = APIRouter(prefix="/plans", tags=["plans"])
 
 
 class PlanActivity(BaseModel):
@@ -47,6 +52,7 @@ class PlanBody(BaseModel):
     boundaries: str = ""
     checklist: list[str] = Field(default_factory=list)
     roles: dict[str, str] = Field(default_factory=dict)
+    participant_ids: list[int] | None = None
 
 
 class PlanUpdate(PlanBody):
@@ -70,17 +76,40 @@ class ReviewBody(BaseModel):
 
 
 def _get_plan(db: sqlite3.Connection, user: sqlite3.Row, plan_id: str) -> sqlite3.Row:
-    plan = db.execute("SELECT * FROM plans WHERE id = ? AND space_id = ?", (plan_id, user["space_id"])).fetchone()
+    plan = db.execute(
+        """
+        SELECT p.* FROM plans p
+        JOIN plan_participants pp ON pp.plan_id = p.id
+        WHERE p.id = ? AND p.space_id = ? AND pp.user_id = ? AND pp.left_at IS NULL
+        """,
+        (plan_id, user["space_id"], user["id"]),
+    ).fetchone()
     if plan is None:
         raise HTTPException(status_code=404, detail="计划不存在")
     return plan
 
 
-def _require_two_members(db: sqlite3.Connection, user: sqlite3.Row) -> list[sqlite3.Row]:
-    members = members_of(db, user["space_id"])
-    if len(members) != 2:
-        raise HTTPException(status_code=409, detail="需要伴侣先用邀请码加入空间后才能创建计划")
-    return members
+def _select_participants(
+    db: sqlite3.Connection,
+    user: sqlite3.Row,
+    requested: list[int] | None,
+    *,
+    default_ids: list[int] | None = None,
+) -> list[sqlite3.Row]:
+    members = {m["id"]: m for m in members_of(db, user["space_id"])}
+    if requested is None:
+        ids = default_ids if default_ids is not None else (
+            [user["id"]] + [mid for mid in members if mid != user["id"]]
+        )
+    else:
+        ids = requested
+    if len(ids) < 2:
+        raise HTTPException(status_code=409, detail="计划至少需要两名当前成员参与")
+    if len(set(ids)) != len(ids) or any(mid not in members for mid in ids):
+        raise HTTPException(status_code=422, detail="计划参与者必须是当前空间的成员")
+    if user["id"] not in ids:
+        raise HTTPException(status_code=422, detail="计划创建者或修改人必须在参与者中")
+    return [members[mid] for mid in ids]
 
 
 def _parse_roles(raw_roles: dict[str, str], ids: list[int]) -> dict[int, str]:
@@ -94,12 +123,14 @@ def _parse_roles(raw_roles: dict[str, str], ids: list[int]) -> dict[int, str]:
     if not role_combo_valid(roles, ids):
         raise HTTPException(
             status_code=422,
-            detail="每份计划需为两人分别选择角色：主导方 + 配合方，或两人都为共同策划",
+            detail="每份计划需为所有参与者选择角色：一人主导且其余配合，或全部共同策划",
         )
     return roles
 
 
-def _validate_plan_body(db: sqlite3.Connection, body: PlanBody, members: list[sqlite3.Row]) -> dict:
+def _validate_plan_body(
+    db: sqlite3.Connection, body: PlanBody, members: list[sqlite3.Row], space_id: int
+) -> dict:
     title = (body.title or "").strip()
     if not title or len(title) > 100:
         raise HTTPException(status_code=422, detail="计划标题需为 1–100 个字符")
@@ -120,7 +151,7 @@ def _validate_plan_body(db: sqlite3.Connection, body: PlanBody, members: list[sq
         raise HTTPException(status_code=422, detail="准备清单最多 30 项")
     topic_id = body.topic_id or None
     if topic_id is not None:
-        row = db.execute("SELECT id FROM topics WHERE id = ? AND is_published = 1", (topic_id,)).fetchone()
+        row = get_visible_topic(db, space_id, topic_id)
         if row is None:
             raise HTTPException(status_code=422, detail="所选主题不存在或已隐藏")
     try:
@@ -136,7 +167,7 @@ def _validate_plan_body(db: sqlite3.Connection, body: PlanBody, members: list[sq
         cid = (act.creative_id or "").strip() or None
         title_text = (act.title or "").strip()
         if cid:
-            row = db.execute("SELECT title FROM creatives WHERE id = ? AND is_published = 1", (cid,)).fetchone()
+            row = get_visible_creative(db, space_id, cid)
             if row is None:
                 raise HTTPException(status_code=422, detail="所选创意不存在或已隐藏")
             if cid in seen_creative:
@@ -162,6 +193,7 @@ def _validate_plan_body(db: sqlite3.Connection, body: PlanBody, members: list[sq
         "topic_id": topic_id,
         "scheduled_at": scheduled_at,
         "roles": roles,
+        "participant_ids": [m["id"] for m in members],
     }
 
 
@@ -194,7 +226,13 @@ def list_plans(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
-    rows = db.execute("SELECT * FROM plans WHERE space_id = ?", (user["space_id"],)).fetchall()
+    rows = db.execute(
+        """
+        SELECT p.* FROM plans p JOIN plan_participants pp ON pp.plan_id = p.id
+        WHERE p.space_id = ? AND pp.user_id = ? AND pp.left_at IS NULL
+        """,
+        (user["space_id"], user["id"]),
+    ).fetchall()
     items = [serialize_plan_brief(db, cipher, row, user["id"]) for row in rows]
     order = {"ready": 0, "in_progress": 0, "agreed": 1, "negotiating": 2, "paused": 3, "ended": 4, "cancelled": 5}
 
@@ -216,8 +254,8 @@ def create_plan(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
-    members = _require_two_members(db, user)
-    data = _validate_plan_body(db, body, members)
+    members = _select_participants(db, user, body.participant_ids)
+    data = _validate_plan_body(db, body, members, user["space_id"])
     plan_id = new_plan_id()
     ts = now_iso()
     db.execute(
@@ -233,6 +271,11 @@ def create_plan(
         ),
     )
     _write_plan_fields(db, cipher, plan_id, data)
+    for member in members:
+        db.execute(
+            "INSERT INTO plan_participants(plan_id, user_id, joined_version, joined_at) VALUES (?,?,1,?)",
+            (plan_id, member["id"], ts),
+        )
     snapshot = {**data, "roles": {str(k): v for k, v in data["roles"].items()}, "version": 1}
     db.execute(
         "INSERT INTO plan_versions(plan_id, version, snapshot_enc, change_flags, created_at, created_by) VALUES (?,?,?,?,?,?)",
@@ -240,6 +283,7 @@ def create_plan(
     )
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
     record_plan_event(db, plan, "plan_created", user["id"])
+    notify_plan(db, cipher, plan, "plan_created", "plan_action", user["id"], title=data["title"])
     evaluate_badges(db, user["space_id"])
     db.commit()
     return serialize_plan_detail(db, cipher, plan, user["id"])
@@ -272,8 +316,11 @@ def update_plan(
         raise HTTPException(status_code=409, detail="已结束或已取消的计划不能再修改")
     if plan["started_at"]:
         raise HTTPException(status_code=409, detail="计划已经开始，如需调整请先暂停")
-    members = _require_two_members(db, user)
-    data = _validate_plan_body(db, body, members)
+    old_participant_ids = sorted(active_participant_ids(db, plan_id))
+    members = _select_participants(
+        db, user, body.participant_ids, default_ids=old_participant_ids
+    )
+    data = _validate_plan_body(db, body, members, user["space_id"])
     old_snapshot = plan_snapshot(db, cipher, plan)
     old_roles = get_roles(db, plan_id)
     new_snapshot = {
@@ -281,6 +328,7 @@ def update_plan(
         "checklist": data["checklist"], "activities": data["activities"], "topic_id": data["topic_id"],
         "scheduled_at": data["scheduled_at"],
         "roles": {str(k): v for k, v in data["roles"].items()},
+        "participant_ids": sorted(data["participant_ids"]),
         "version": plan["version"] + 1,
     }
     if (
@@ -292,9 +340,12 @@ def update_plan(
         and old_snapshot["topic_id"] == new_snapshot["topic_id"]
         and old_snapshot["scheduled_at"] == new_snapshot["scheduled_at"]
         and old_snapshot["roles"] == new_snapshot["roles"]
+        and sorted(old_snapshot.get("participant_ids", [])) == new_snapshot["participant_ids"]
     ):
         return serialize_plan_detail(db, cipher, plan, user["id"])
     flags = compute_change_flags(old_snapshot, new_snapshot)
+    if sorted(old_snapshot.get("participant_ids", [])) != new_snapshot["participant_ids"]:
+        flags.append("participants")
     new_version = plan["version"] + 1
     new_snapshot["version"] = new_version
     ts = now_iso()
@@ -306,6 +357,18 @@ def update_plan(
             "UPDATE plans SET lifecycle = 'active', paused_at = NULL, paused_by = NULL WHERE id = ?", (plan_id,)
         )
     _write_plan_fields(db, cipher, plan_id, data)
+    old_set = set(old_participant_ids)
+    new_set = set(data["participant_ids"])
+    for uid in sorted(old_set - new_set):
+        db.execute(
+            "UPDATE plan_participants SET left_at = ? WHERE plan_id = ? AND user_id = ? AND left_at IS NULL",
+            (ts, plan_id, uid),
+        )
+    for uid in sorted(new_set - old_set):
+        db.execute(
+            "INSERT INTO plan_participants(plan_id, user_id, joined_version, joined_at) VALUES (?,?,?,?)",
+            (plan_id, uid, new_version, ts),
+        )
     db.execute(
         "INSERT INTO plan_versions(plan_id, version, snapshot_enc, change_flags, created_at, created_by) VALUES (?,?,?,?,?,?)",
         (plan_id, new_version, cipher.encrypt_json(new_snapshot), json.dumps(flags, ensure_ascii=False), ts, user["id"]),
@@ -316,6 +379,7 @@ def update_plan(
         {"flags": flags, "from_version": plan["version"] - 1, "to_version": new_version,
          "roles_changed": "roles" in flags},
     )
+    notify_plan(db, cipher, plan, "plan_updated", "plan_action", user["id"], title=new_snapshot["title"])
     db.commit()
     return serialize_plan_detail(db, cipher, plan, user["id"])
 
@@ -340,12 +404,11 @@ def confirm_plan(
         raise HTTPException(status_code=409, detail="当前计划状态不能确认")
     if plan["started_at"]:
         raise HTTPException(status_code=409, detail="探索已经开始，当前无需再次确认")
-    members = _require_two_members(db, user)
-    ids = {m["id"] for m in members}
+    ids = active_participant_ids(db, plan_id)
     version = plan["version"]
     rounds = get_current_confirmations(db, plan_id, version)
     if body.round == 2 and not ids.issubset(rounds[1]):
-        raise HTTPException(status_code=409, detail="需要双方先确认商定当前版本计划，才能进行开始前的再次确认")
+        raise HTTPException(status_code=409, detail="需要所有参与者先确认商定当前版本计划，才能进行开始前的再次确认")
     ts = now_iso()
     cur = db.execute(
         "INSERT OR IGNORE INTO plan_confirmations(plan_id, version, user_id, round, confirmed_at) VALUES (?,?,?,?,?)",
@@ -363,6 +426,10 @@ def confirm_plan(
         if not exists and cur.rowcount:
             plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
             record_plan_event(db, plan, event_type, user["id"])
+            notify_plan(
+                db, cipher, plan, event_type, "plan_status", user["id"],
+                title=cipher.decrypt_text(plan["title_enc"]),
+            )
         evaluate_badges(db, user["space_id"])
     db.commit()
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
@@ -398,6 +465,10 @@ def withdraw_confirmation(
         record_plan_event(
             db, plan, "confirmation_withdrawn", user["id"], {"round": round_no, "version": version}
         )
+        notify_plan(
+            db, cipher, plan, "plan_action_changed", "plan_action", user["id"],
+            title=cipher.decrypt_text(plan["title_enc"]), extra=f"withdraw-{round_no}",
+        )
         db.execute("UPDATE plans SET updated_at = ? WHERE id = ?", (ts, plan_id))
     db.commit()
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
@@ -423,6 +494,7 @@ def pause_plan(
     db.execute("DELETE FROM plan_confirmations WHERE plan_id = ? AND version = ? AND round = 2", (plan_id, plan["version"]))
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
     record_plan_event(db, plan, "plan_paused", user["id"])
+    notify_plan(db, cipher, plan, "plan_paused", "plan_status", user["id"], title=cipher.decrypt_text(plan["title_enc"]))
     db.commit()
     return serialize_plan_detail(db, cipher, plan, user["id"])
 
@@ -447,6 +519,7 @@ def resume_plan(
     db.execute("DELETE FROM plan_confirmations WHERE plan_id = ? AND version = ? AND round = 2", (plan_id, plan["version"]))
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
     record_plan_event(db, plan, "plan_resumed", user["id"])
+    notify_plan(db, cipher, plan, "plan_resumed", "plan_status", user["id"], title=cipher.decrypt_text(plan["title_enc"]))
     db.commit()
     return serialize_plan_detail(db, cipher, plan, user["id"])
 
@@ -469,6 +542,7 @@ def cancel_plan(
     )
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
     record_plan_event(db, plan, "plan_cancelled", user["id"])
+    notify_plan(db, cipher, plan, "plan_cancelled", "plan_status", user["id"], title=cipher.decrypt_text(plan["title_enc"]))
     db.commit()
     return serialize_plan_detail(db, cipher, plan, user["id"])
 
@@ -484,11 +558,12 @@ def start_plan(
     plan = _get_plan(db, user, plan_id)
     state = plan_state(db, plan)
     if state != "ready":
-        raise HTTPException(status_code=409, detail="只有双方都完成开始前再次确认后，才能开始探索")
+        raise HTTPException(status_code=409, detail="只有所有参与者都完成开始前再次确认后，才能开始探索")
     ts = now_iso()
     db.execute("UPDATE plans SET started_at = ?, updated_at = ? WHERE id = ?", (ts, ts, plan_id))
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
     record_plan_event(db, plan, "plan_started", user["id"])
+    notify_plan(db, cipher, plan, "plan_started", "plan_status", user["id"], title=cipher.decrypt_text(plan["title_enc"]))
     db.commit()
     return serialize_plan_detail(db, cipher, plan, user["id"])
 
@@ -509,6 +584,7 @@ def end_plan(
     db.execute("UPDATE plans SET lifecycle = 'ended', ended_at = ?, updated_at = ? WHERE id = ?", (ts, ts, plan_id))
     plan = db.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
     record_plan_event(db, plan, "plan_ended", user["id"])
+    notify_plan(db, cipher, plan, "plan_ended", "plan_status", user["id"], title=cipher.decrypt_text(plan["title_enc"]))
     evaluate_badges(db, user["space_id"])
     db.commit()
     return serialize_plan_detail(db, cipher, plan, user["id"])
@@ -581,10 +657,16 @@ def _collect_review(db: sqlite3.Connection, cipher: Cipher, plan_id: str, user_i
 
 
 def _review_payload(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row, user: sqlite3.Row) -> dict:
-    members = members_of(db, plan["space_id"])
-    partner = next((m for m in members if m["id"] != user["id"]), None)
+    members = active_participants(db, plan["id"])
+    others = [m for m in members if m["id"] != user["id"]]
+    viewer = db.execute(
+        "SELECT joined_at FROM plan_participants WHERE plan_id = ? AND user_id = ? AND left_at IS NULL",
+        (plan["id"], user["id"]),
+    ).fetchone()
+    joined_at = parse_dt(viewer["joined_at"]) if viewer else None
     mine = _collect_review(db, cipher, plan["id"], user["id"])
     partner_shared: list[dict] = []
+    participants_shared: list[dict] = []
     shared_numeric: dict[str, list[float]] = {}
     field_meta: dict[str, dict] = {}
     for member in members:
@@ -592,6 +674,13 @@ def _review_payload(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row, u
                 "SELECT * FROM reviews WHERE plan_id = ? AND user_id = ?", (plan["id"], member["id"])
             ).fetchone()
         if review is None or review["status"] != "submitted":
+            continue
+        if (
+            member["id"] != user["id"]
+            and joined_at is not None
+            and review["submitted_at"]
+            and parse_dt(review["submitted_at"]) < joined_at
+        ):
             continue
         template = db.execute("SELECT items FROM review_templates WHERE id = ?", (review["template_id"],)).fetchone()
         items = jloads(template["items"]) if template else []
@@ -608,7 +697,7 @@ def _review_payload(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row, u
             if meta["type"] == "scale" and isinstance(value, (int, float)) and not isinstance(value, bool):
                 shared_numeric.setdefault(row["field_key"], []).append(float(value))
             if member["id"] != user["id"]:
-                # Only shared fields of the partner's submitted review are visible.
+                # Only shared fields of other participants' submitted reviews are visible.
                 partner_shared.append(
                     {
                         "key": row["field_key"],
@@ -618,6 +707,15 @@ def _review_payload(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row, u
                         "shared": True,
                     }
                 )
+                participants_shared.append({
+                    "author_id": member["id"],
+                    "author_name": member["display_name"],
+                    "key": row["field_key"],
+                    "label": meta["label"],
+                    "type": meta["type"],
+                    "value": value,
+                    "shared": True,
+                })
     averages = []
     for key, values in shared_numeric.items():
         meta = field_meta[key]
@@ -635,10 +733,11 @@ def _review_payload(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.Row, u
         "plan_id": plan["id"],
         "can_review": plan["lifecycle"] == "ended",
         "my_review": mine,
-        "partner_name": partner["display_name"] if partner else None,
+        "partner_name": ("、".join(m["display_name"] for m in others) if others else None),
         "partner_shared": partner_shared,
+        "participants_shared": participants_shared,
         "shared_averages": averages,
-        "privacy_note": "未勾选分享的字段只有作者本人可见，不进入伴侣的视图、共同时间线、徽章统计或平均分。分享仅限伴侣之间，不会自动授权 AI。",
+        "privacy_note": "未勾选分享的字段只有作者本人可见，不进入其他参与者、共同时间线、徽章统计或平均分。分享仅限计划参与者，不会自动授权 AI。",
     }
 
 
