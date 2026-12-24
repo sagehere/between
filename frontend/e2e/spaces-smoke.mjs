@@ -44,6 +44,9 @@ async function createAccount(context, label) {
 
 async function inviteLink(page, spaceId) {
   await page.goto(`${base}/s/${spaceId}/settings`, { waitUntil: "networkidle" });
+  const summary = page.locator("summary").filter({ hasText: "邀请成员" });
+  await summary.waitFor();
+  if (!await summary.evaluate(el => el.parentElement.open)) await summary.click();
   await page.getByRole("button", { name: "生成邀请链接" }).click();
   const link = page.locator(".invite-result code");
   await link.waitFor();
@@ -78,6 +81,7 @@ try {
 
   // Raise the cap and invite Bob through the account-creation path.
   await alice.goto(`${base}/s/${spaceId}/settings`, { waitUntil: "networkidle" });
+  await alice.locator("summary").filter({ hasText: "基本信息" }).click();
   await alice.locator('.settings-form input[type="number"]').fill("3");
   await alice.locator(".settings-form").getByRole("button", { name: "保存" }).click();
   await alice.waitForTimeout(200);
@@ -138,16 +142,26 @@ try {
   if (libraryStatus.status() !== 403) throw new Error(`member library access should be 403, got ${libraryStatus.status()}`);
   await alice.goto(`${base}/account`, { waitUntil: "networkidle" });
   await alice.getByText("消息推送").first().waitFor();
+  if (await alice.locator("#create[open], #join[open], #push[open]").count())
+    throw new Error("Account settings should initially be collapsed");
   await shot(alice, "06-account.png");
+  await alice.goto(base + "/s/" + spaceId + "/me");
+  await alice.locator("#ai-consent:not([open])").waitFor();
+  await alice.locator(".profile-links a[href='/account#push']").click();
+  await alice.locator("#push[open]").waitFor();
+  await alice.goto(base + "/s/" + spaceId + "/me?section=ai");
+  await alice.locator("#ai-consent[open]").waitFor();
   await alice.goto(base + "/admin");
   await alice.getByRole("button", { name: "推送配置" }).click();
   await alice.getByRole("heading", { name: "Telegram" }).waitFor();
   await alice.goto(base + "/s/" + spaceId + "/settings");
-  const notifications = alice.locator("section").filter({ hasText: "这个空间想收到什么" });
+  const notifications = alice.locator("details").filter({ hasText: "我的通知" });
+  await notifications.locator("summary").click();
   await notifications.locator(".notify-list").nth(1).locator("input").first().check();
   await notifications.getByRole("button", { name: "保存我的通知选择" }).click();
   await alice.getByText("通知偏好已保存").first().waitFor();
   await alice.reload();
+  await notifications.locator("summary").click();
   await notifications.getByRole("heading", { name: "Telegram" }).waitFor();
   if (await notifications.locator(".notify-list input:checked").count() !== 1)
     throw new Error("channel preferences did not persist independently");
@@ -161,6 +175,7 @@ try {
   }
   await alice.locator(".preview-modal input[type=checkbox]").first().check();
   await alice.getByRole("button", { name: "确认分享" }).click();
+  await alice.locator(".diary-shared-section > summary").click();
   await alice.locator(".diary-shared-item").first().waitFor();
 
   await bob.goto(base + "/s/" + spaceId + "/records?tab=timeline");

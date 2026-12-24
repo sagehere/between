@@ -23,11 +23,15 @@ async function load() {
 
 onMounted(load);
 
+function archived(plan: any) {
+  return plan.state === "cancelled" || (plan.state === "ended" && plan.my_review_submitted);
+}
+
 const activePlans = computed<any[]>(() =>
-  (data.value?.items || []).filter((p: any) => !["ended", "cancelled"].includes(p.state)),
+  (data.value?.items || []).filter((p: any) => !archived(p)),
 );
 const historyPlans = computed<any[]>(() =>
-  (data.value?.items || []).filter((p: any) => ["ended", "cancelled"].includes(p.state)),
+  (data.value?.items || []).filter((p: any) => archived(p)),
 );
 const canCreate = computed(() => (data.value?.member_count || 0) >= 2);
 
@@ -72,9 +76,7 @@ function needsMe(plan: any): boolean {
   <div class="page plans-page">
     <div class="page-head">
       <div>
-        <p class="eyebrow">一起商量，一起确认</p>
         <h1 class="page-title">探索计划</h1>
-        <p class="page-sub">每份计划都单独选择参与者和角色。参与者、内容或边界一旦变化，原有确认全部失效，需要所有参与者重新确认。</p>
       </div>
       <RouterLink v-if="canCreate" to="/plans/new" class="btn btn-primary">
         <Icon name="plus" :size="17" /> 新建计划
@@ -106,7 +108,7 @@ function needsMe(plan: any): boolean {
 
       <template v-else>
         <section v-if="activePlans.length">
-          <h2 class="section-title">正在进行 <small>{{ activePlans.length }} 份</small></h2>
+          <h2 class="section-title">进行中与待复盘 <small>{{ activePlans.length }} 份</small></h2>
           <div class="plan-list">
             <RouterLink v-for="plan in activePlans" :key="plan.id" :to="`/plans/${plan.id}`" class="plan-card card" :class="[toneFor(plan), { 'needs-me': needsMe(plan) }]">
               <div class="plan-card-head">
@@ -120,10 +122,11 @@ function needsMe(plan: any): boolean {
               <h3 class="plan-title">{{ plan.title }}</h3>
               <p v-if="plan.description" class="plan-desc">{{ plan.description }}</p>
               <div class="plan-roles">
-                <span v-for="p in plan.participants" :key="p.id" class="role-pill" :class="{ me: p.id === store.user.id }">
+                <span v-for="p in plan.participants.slice(0,3)" :key="p.id" class="role-pill" :class="{ me: p.id === store.user.id }">
                   <span class="role-avatar">{{ p.display_name.slice(0, 1) }}</span>
                   {{ p.display_name }} · {{ p.role_label }}
                 </span>
+                <span v-if="plan.participants.length > 3" class="small muted">共 {{ plan.participants.length }} 人</span>
               </div>
               <div class="plan-foot">
                 <span class="plan-hint" :class="{ active: needsMe(plan) }">{{ hintFor(plan) }}</span>
@@ -133,8 +136,8 @@ function needsMe(plan: any): boolean {
           </div>
         </section>
 
-        <section v-if="historyPlans.length">
-          <h2 class="section-title">回望与纪念 <small>{{ historyPlans.length }} 份</small></h2>
+        <details v-if="historyPlans.length" class="card mt-16">
+          <summary>历史计划与复盘 <small>{{ historyPlans.length }} 份</small></summary>
           <div class="plan-list">
             <RouterLink v-for="plan in historyPlans" :key="plan.id" :to="`/plans/${plan.id}`" class="plan-card card history">
               <div class="plan-card-head">
@@ -152,7 +155,7 @@ function needsMe(plan: any): boolean {
               </div>
             </RouterLink>
           </div>
-        </section>
+        </details>
       </template>
 
       <div class="glass-banner mt-20">
@@ -171,28 +174,28 @@ function needsMe(plan: any): boolean {
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
   overflow: hidden;
 }
-.plan-card:hover { transform: translateY(-2px); border-color: rgba(135, 102, 195, 0.32); box-shadow: 0 16px 40px rgba(2, 3, 14, 0.34); }
-.plan-card.tone-gold { border-color: rgba(113, 76, 177, 0.28); background: var(--card); }
-.plan-card.needs-me { border-color: rgba(113, 76, 177, 0.42); box-shadow: 0 12px 34px rgba(2, 3, 14, 0.3), 0 0 34px rgba(113, 76, 177, 0.06); }
-.plan-card.needs-me::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; background: linear-gradient(180deg, #ffe4ac, rgba(113, 76, 177, 0.1)); border-radius: 0 4px 4px 0; box-shadow: 0 0 16px rgba(113, 76, 177, 0.5); }
-.plan-card.history { background: var(--card); }
+.plan-card:hover { transform: translateY(-2px); border-color: rgba(188, 179, 240, 0.32); box-shadow: 0 16px 40px rgba(2, 3, 14, 0.34); }
+.plan-card.tone-gold { border-color: rgba(245, 206, 134, 0.28); background: linear-gradient(155deg, rgba(61, 49, 80, 0.62), rgba(23, 21, 55, 0.86)); }
+.plan-card.needs-me { border-color: rgba(245, 206, 134, 0.42); box-shadow: 0 12px 34px rgba(2, 3, 14, 0.3), 0 0 34px rgba(245, 206, 134, 0.06); }
+.plan-card.needs-me::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; background: linear-gradient(180deg, #ffe4ac, rgba(245, 206, 134, 0.1)); border-radius: 0 4px 4px 0; box-shadow: 0 0 16px rgba(245, 206, 134, 0.5); }
+.plan-card.history { background: linear-gradient(155deg, rgba(33, 31, 68, 0.55), rgba(17, 17, 42, 0.78)); }
 .plan-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .plan-date { font-size: 11.5px; color: var(--faint); display: inline-flex; align-items: center; gap: 4px; }
-.plan-title { margin: 0 0 5px; font-family: var(--font-serif); font-size: clamp(19px, 3.6vw, 23px); font-weight: 600; letter-spacing: 0.02em; line-height: 1.45; color: var(--gold); }
+.plan-title { margin: 0 0 5px; font-family: var(--font-serif); font-size: clamp(19px, 3.6vw, 23px); font-weight: 600; letter-spacing: 0.02em; line-height: 1.45; color: #fff5e4; }
 .plan-desc { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .plan-roles { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .role-pill {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 10px 4px 4px; border-radius: 99px;
   border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
-  font-size: 11.5px; color: var(--ink);
+  font-size: 11.5px; color: #d9d2ee;
 }
 .role-avatar {
   width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
   font-family: var(--font-serif); font-size: 11px; color: #2a1c0d;
   background: radial-gradient(circle at 30% 25%, #fff3cf, #e9bf7f 70%, #b88446);
 }
-.role-pill.me { border-color: rgba(113, 76, 177, 0.3); color: var(--gold); }
+.role-pill.me { border-color: rgba(245, 206, 134, 0.3); color: var(--gold); }
 .plan-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
 .plan-hint { font-size: 12px; color: var(--muted); }
 .plan-hint.active { color: var(--gold); font-weight: 500; }

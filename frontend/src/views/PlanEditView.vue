@@ -354,13 +354,13 @@ async function save() {
           <div class="row between wrap">
             <div>
               <h2 class="form-section-title no-margin"><span class="step-no">✦</span> 让 AI 起草一份草案 <small>可选</small></h2>
-              <p class="form-hint no-margin">所有相关成员授权共同兴趣后，草案才会加入共同匹配的创意。草案不会自动保存或确认。</p>
             </div>
             <button type="button" class="btn btn-soft btn-sm" @click="showAi = !showAi">
               <Icon name="sparkle" :size="15" /> {{ showAi ? "收起" : "展开起草" }}
             </button>
           </div>
           <div v-if="showAi" class="ai-panel">
+            <p class="form-hint no-margin">所有相关成员授权共同兴趣后，草案才会加入共同匹配的创意。草案不会自动保存或确认。</p>
             <label class="field">
               <span class="label">想补充的想法 <small>会与已授权的摘要一起发送给 AI</small></span>
               <textarea v-model="aiWishes" rows="2" maxlength="1000" placeholder="例如：想轻松一点，先喝茶聊天，只尝试低强度感官体验。"></textarea>
@@ -391,7 +391,7 @@ async function save() {
 .form-section-title {
   display: flex; align-items: center; gap: 9px;
   margin: 0 0 13px; font-family: var(--font-serif);
-  font-size: 19px; font-weight: 600; letter-spacing: 0.03em; color: var(--gold);
+  font-size: 19px; font-weight: 600; letter-spacing: 0.03em; color: #fff6e4;
 }
 .form-section-title.no-margin { margin-bottom: 4px; }
 .form-section-title small { font-family: var(--font-sans); font-size: 11.5px; font-weight: 400; color: var(--faint); letter-spacing: 0; }
@@ -408,27 +408,27 @@ async function save() {
   cursor: pointer; transition: border-color 0.2s ease, background 0.2s ease;
 }
 .role-option input { position: absolute; opacity: 0; pointer-events: none; }
-.role-option:hover { border-color: rgba(135, 102, 195, 0.3); }
-.role-option.active { border-color: rgba(113, 76, 177, 0.42); background: rgba(113, 76, 177, 0.06); }
-.role-icon { width: 38px; height: 38px; flex: none; border-radius: 12px; display: grid; place-items: center; color: var(--gold); background: rgba(113, 76, 177, 0.09); }
-.role-option strong { display: block; font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.role-option:hover { border-color: rgba(188, 179, 240, 0.3); }
+.role-option.active { border-color: rgba(245, 206, 134, 0.42); background: rgba(245, 206, 134, 0.06); }
+.role-icon { width: 38px; height: 38px; flex: none; border-radius: 12px; display: grid; place-items: center; color: var(--gold); background: rgba(245, 206, 134, 0.09); }
+.role-option strong { display: block; font-size: 13.5px; font-weight: 500; color: #f6eddf; }
 .role-option small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 1px; line-height: 1.55; }
 .role-option.active::after { content: "✓"; position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--gold); font-size: 15px; }
 .selected-activities { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.selected-chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 99px; border: 1px solid rgba(113, 76, 177, 0.28); background: rgba(113, 76, 177, 0.09); color: var(--gold); font-size: 12px; }
-.selected-chip:hover { background: rgba(113, 76, 177, 0.16); }
+.selected-chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 99px; border: 1px solid rgba(245, 206, 134, 0.28); background: rgba(245, 206, 134, 0.09); color: #ffe5b3; font-size: 12px; }
+.selected-chip:hover { background: rgba(245, 206, 134, 0.16); }
 .search-box { position: relative; display: block; margin-bottom: 9px; }
 .search-box > .icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--faint); }
 .search-box input { padding-left: 38px; }
 .activity-picker { max-height: 260px; overflow-y: auto; display: grid; gap: 6px; padding-right: 3px; }
 .activity-option { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 11px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); transition: all 0.18s ease; }
-.activity-option:hover { border-color: rgba(135, 102, 195, 0.3); }
-.activity-option.selected { border-color: rgba(113, 76, 177, 0.36); background: rgba(113, 76, 177, 0.06); }
+.activity-option:hover { border-color: rgba(188, 179, 240, 0.3); }
+.activity-option.selected { border-color: rgba(245, 206, 134, 0.36); background: rgba(245, 206, 134, 0.06); }
 .activity-check { width: 22px; height: 22px; flex: none; border-radius: 7px; border: 1px solid var(--line-strong); display: grid; place-items: center; color: #2b1c0d; }
 .activity-option.selected .activity-check { background: linear-gradient(135deg, #ffe7b0, #e7b96b); border-color: transparent; }
-.activity-option strong { display: block; font-size: 13px; font-weight: 500; color: var(--ink); line-height: 1.5; }
+.activity-option strong { display: block; font-size: 13px; font-weight: 500; color: #f3eadb; line-height: 1.5; }
 .activity-option small { display: block; font-size: 11px; color: var(--faint); margin-top: 1px; }
-.ai-section { border-color: rgba(135, 102, 195, 0.22); background: var(--card); }
+.ai-section { border-color: rgba(188, 179, 240, 0.22); background: linear-gradient(150deg, rgba(51, 39, 94, 0.58), rgba(20, 18, 51, 0.82)); }
 .ai-panel { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
 .form-error { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-radius: 13px; background: rgba(243, 163, 181, 0.07); border: 1px solid rgba(243, 163, 181, 0.22); }
 .form-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 4px; }

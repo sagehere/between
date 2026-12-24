@@ -162,21 +162,37 @@ onMounted(async () => {
         <h1 class="page-title">{{ space.name }}</h1>
         <p class="page-sub">{{ space.member_count }} / {{ space.max_members }} 位成员 · {{ isOwner ? "你是所有者" : "你是成员" }}</p>
       </div>
-      <RouterLink :to="`/s/${space.id}/me`" class="btn btn-ghost btn-sm">个人设置</RouterLink>
     </header>
 
-    <section v-if="isOwner" class="card mb-16">
-      <p class="eyebrow">基本信息</p>
+    <details v-if="isOwner" class="card mb-16" :open="space.member_count === 1">
+      <summary>邀请成员 <small>{{ space.full ? "人数已满" : "可邀请 " + (space.max_members - space.member_count) + " 人" }}</small></summary>
+      <button v-if="!space.full" class="btn btn-primary btn-sm" @click="createInvite">生成邀请链接</button>
+      <p v-else class="small muted">如需邀请更多成员，可在基本信息中调整人数上限。</p>
+      <div v-if="createdLink" class="invite-result">
+        <code>{{ createdLink }}</code><button class="btn btn-ghost btn-sm" @click="copyLink">复制</button>
+      </div>
+      <p class="small muted">邀请 72 小时内有效、只能使用一次。加入的人看不到加入前的共享历史和旧计划。</p>
+      <details v-if="invitations.length" class="invite-history">
+        <summary>邀请记录 <small>{{ invitations.length }} 条</small></summary>
+        <div v-for="item in invitations" :key="item.id" class="invite-row">
+          <span class="small">{{ item.created_at }} · {{ item.used_count }}/{{ item.max_uses }} · {{ item.active ? "有效" : item.revoked_at ? "已撤销" : "失效" }}</span>
+          <button v-if="item.active" class="btn btn-ghost btn-sm" @click="revokeInvite(item.id)">撤销</button>
+        </div>
+      </details>
+    </details>
+
+    <details v-if="isOwner" class="card mb-16">
+      <summary>基本信息与内容库</summary>
       <form class="settings-form" @submit.prevent="saveSpace">
         <label class="field"><span class="label">空间名称</span><input v-model="edit.name" maxlength="40" /></label>
         <label class="field"><span class="label">人数上限 <small>2–50，不能低于当前成员数</small></span><input v-model.number="edit.max_members" type="number" min="2" max="50" /></label>
         <button class="btn btn-primary" :disabled="busy">保存</button>
       </form>
       <RouterLink :to="`/s/${space.id}/library`" class="btn btn-ghost mt-12">管理空间内容库与批量导入</RouterLink>
-    </section>
+    </details>
 
-    <section class="card mb-16">
-      <p class="eyebrow">成员</p>
+    <details class="card mb-16">
+      <summary>成员管理 <small>{{ space.members.length }} 人</small></summary>
       <div class="member-list">
         <div v-for="member in space.members" :key="member.id" class="member-row">
           <div><strong>{{ member.display_name }}</strong> <span v-if="member.id === store.user?.id" class="tag tag-lilac">你</span> <span v-if="member.is_owner" class="tag tag-gold">所有者</span></div>
@@ -191,30 +207,11 @@ onMounted(async () => {
         <button class="btn btn-ghost btn-sm" :disabled="!transferTo" @click="transferOwner">转移</button>
       </div>
       <button v-if="!isOwner" class="btn btn-ghost mt-12" @click="leaveSpace">退出这个空间</button>
-    </section>
+    </details>
 
-    <section v-if="isOwner" class="card mb-16">
-      <div class="section-head">
-        <div><p class="eyebrow">邀请</p><h2>邀请新成员</h2></div>
-        <button class="btn btn-primary btn-sm" :disabled="space.full" @click="createInvite">{{ space.full ? "人数已满" : "生成邀请链接" }}</button>
-      </div>
-      <div v-if="createdLink" class="invite-result">
-        <code>{{ createdLink }}</code><button class="btn btn-ghost btn-sm" @click="copyLink">复制</button>
-      </div>
-      <p class="small muted">邀请 72 小时内有效、只能使用一次。加入的人看不到加入前的共享历史和旧计划。</p>
-      <div v-if="invitations.length" class="invite-history">
-        <div v-for="item in invitations" :key="item.id" class="invite-row">
-          <span class="small">{{ item.created_at }} · {{ item.used_count }}/{{ item.max_uses }} · {{ item.active ? "有效" : item.revoked_at ? "已撤销" : "失效" }}</span>
-          <button v-if="item.active" class="btn btn-ghost btn-sm" @click="revokeInvite(item.id)">撤销</button>
-        </div>
-      </div>
-    </section>
-
-    <section v-if="notifications" class="card mb-16">
-      <div class="section-head">
-        <div><p class="eyebrow">我的通知</p><h2>这个空间想收到什么</h2></div>
-        <RouterLink to="/account" class="small link">渠道绑定与免打扰</RouterLink>
-      </div>
+    <details v-if="notifications" class="card mb-16">
+      <summary>我的通知</summary>
+      <RouterLink to="/account#push" class="small link">渠道绑定与免打扰</RouterLink>
       <p class="small muted">默认全部关闭。未绑定时先保存选择，连接后生效。通知不含日记、复盘、偏好、指导正文或计划边界。</p>
       <div v-for="(name, channel) in pushNames" :key="channel" class="notify-list mt-12">
         <h3>{{ name }}</h3>
@@ -230,11 +227,10 @@ onMounted(async () => {
         </div>
       </div>
       <button class="btn btn-primary btn-sm mt-12" @click="saveNotifications">保存我的通知选择</button>
-    </section>
+    </details>
 
-    <section v-if="isOwner && notifications" class="card mb-16">
-      <p class="eyebrow">所有者设置</p>
-      <h2>空间允许的推送范围</h2>
+    <details v-if="isOwner && notifications" class="card mb-16">
+      <summary>空间推送权限</summary>
       <p class="small muted">这里只是允许上限，成员仍可单独关闭；关闭某类会取消尚未发送的同类通知。标题默认不带，只有你和成员都允许时才会出现。</p>
       <div class="notify-list mt-12">
         <div v-for="category in notifications.categories" :key="category.key" class="notify-row">
@@ -243,16 +239,16 @@ onMounted(async () => {
         </div>
       </div>
       <button class="btn btn-primary btn-sm mt-12" @click="savePolicy">保存空间范围</button>
-    </section>
+    </details>
 
-    <section v-if="isOwner" class="card danger-card">
-      <p class="eyebrow">解散空间</p>
+    <details v-if="isOwner" class="card danger-card">
+      <summary>解散空间</summary>
       <p class="small muted">将立即撤销所有人的访问。请输入完整空间名称确认，不能撤销。</p>
       <div class="delete-row mt-12">
         <input v-model="deleteConfirm" :placeholder="space.name" />
         <button class="btn btn-ghost btn-sm" :disabled="deleteConfirm.trim() !== space.name" @click="deleteSpace">永久解散</button>
       </div>
-    </section>
+    </details>
   </div>
 </template>
 

@@ -94,6 +94,7 @@ async function signOut() {
 
 onMounted(async () => {
   const target = document.getElementById(router.currentRoute.value.hash.slice(1));
+  if (target instanceof HTMLDetailsElement) target.open = true;
   target?.querySelector("input")?.focus({ preventScroll: true });
   target?.scrollIntoView({ block: "center" });
   await refreshMe();
@@ -113,7 +114,7 @@ onMounted(async () => {
 
     <section id="spaces" class="card mb-16">
       <div class="section-head">
-        <div><p class="eyebrow">我的空间</p><h2>创建、加入与切换</h2></div>
+        <h2>我的空间</h2>
       </div>
       <div class="space-list">
         <div v-for="space in store.spaces" :key="space.id" class="account-space-row">
@@ -125,26 +126,24 @@ onMounted(async () => {
     </section>
 
     <div class="account-grid">
-      <section id="create" class="card">
-        <p class="eyebrow">创建空间</p>
+      <details id="create" class="card" :open="!store.spaces.length && !$route.hash">
+        <summary>创建空间</summary>
         <form class="auth-form" @submit.prevent="createSpace">
           <label class="field"><span class="label">空间名称</span><input v-model="spaceName" maxlength="40" placeholder="例如：周末同好会" /></label>
           <label class="field"><span class="label">人数上限 <small>2–50，创建后还可调整</small></span><input v-model.number="capacity" type="number" min="2" max="50" /></label>
           <button class="btn btn-primary" :disabled="busy">创建空间</button>
         </form>
-      </section>
-      <section id="join" class="card">
-        <p class="eyebrow">加入空间 · 接受邀请</p>
+      </details>
+      <details id="join" class="card">
+        <summary>加入空间</summary>
         <label class="field"><span class="label">邀请链接或邀请码</span><input v-model="inviteCode" placeholder="粘贴完整的邀请链接或邀请码" /></label>
         <button class="btn btn-primary mt-12" :disabled="busy || !inviteCode.trim()" @click="acceptCode">查看邀请</button>
         <p class="small faint mt-12">加入前会再次确认空间名称、人数，以及加入后看不到旧历史。</p>
-      </section>
+      </details>
     </div>
 
-    <section class="card mt-16">
-      <div class="section-head">
-        <h2>消息推送</h2>
-      </div>
+    <details id="push" class="card mt-16">
+      <summary>消息推送与免打扰</summary>
       <p class="small muted">绑定后，请在各空间的「我的通知」中选择通知类别。两个渠道可以同时开启。</p>
       <template v-if="push">
         <div v-for="(name, channel) in pushNames" :key="channel" class="card-soft mt-12 push-item">
@@ -190,7 +189,7 @@ onMounted(async () => {
         <button class="btn btn-ghost btn-sm" @click="saveQuiet">保存</button>
       </div>
       <p class="small faint mt-8">免打扰按服务器时区 {{ push?.timezone || "（由服务器设置）" }} 处理。通知不含私密正文。</p>
-    </section>
+    </details>
 
     <div class="button-row mt-16">
       <RouterLink v-if="store.user?.is_admin" to="/admin" class="btn btn-ghost">站点内容管理</RouterLink>
@@ -200,7 +199,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.account-grid { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .space-list { display: grid; gap: 8px; }
 .account-space-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .account-space-row:last-child { border-bottom: 0; }

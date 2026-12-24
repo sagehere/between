@@ -113,7 +113,7 @@ onMounted(async () => {
         <h1 class="page-title">从一个具体主题开始</h1>
         <p class="page-sub">准备、沟通话术、分步骤、停止信号和结束后的照顾。每次生成都会保存一份独立版本，默认只有你看得见。</p>
       </div>
-      <button class="btn btn-primary btn-sm" @click="showForm = !showForm">生成新指导</button>
+      <button class="btn btn-primary btn-sm" @click="showForm = !showForm">{{ showForm ? "收起生成表单" : "生成新指导" }}</button>
     </header>
 
     <section v-if="showForm" class="card guide-form mb-16">
@@ -147,7 +147,7 @@ onMounted(async () => {
       <p v-else class="small muted mt-12">先选择一项并查看将发送的内容，再决定是否交给 AI。不会读取你的偏好答案、计划边界、日记或复盘。</p>
     </section>
 
-    <section v-if="current" class="card guide-detail mb-16">
+    <section v-if="current && !showForm" class="card guide-detail mb-16">
       <div class="section-head">
         <div><p class="eyebrow">玩法指导 · {{ current.target_title }}</p><h2>{{ current.title }}</h2></div>
         <button class="btn btn-ghost btn-sm" @click="current = null">关闭</button>
@@ -192,17 +192,13 @@ onMounted(async () => {
     </section>
 
     <div v-if="loading" class="spinner"></div>
-    <div v-else class="guide-list">
-      <article v-for="guide in guides" :key="guide.id" class="card guide-card" @click="openGuide(guide.id)">
+    <div v-else-if="!current && !showForm" class="guide-list">
+      <button type="button" style="text-align:left" v-for="guide in guides" :key="guide.id" class="card guide-card" @click="openGuide(guide.id)">
         <div class="guide-card-head"><span class="tag" :class="guide.mine ? 'tag-lilac' : 'tag-muted'">{{ guide.mine ? "我的" : guide.author_name }}</span><span class="small faint">{{ guide.created_at }}</span></div>
         <h3>{{ guide.title }}</h3>
         <p class="small muted">{{ guide.summary }}</p>
-        <p class="small faint">对象：{{ guide.target_title }} · AI 生成</p>
-        <div v-if="guide.mine" class="button-row">
-          <button class="btn btn-ghost btn-sm" @click.stop="share(guide)">{{ guide.shared_at ? "撤回分享" : "分享" }}</button>
-          <button class="btn btn-ghost btn-sm" @click.stop="removeGuide(guide)">删除</button>
-        </div>
-      </article>
+        <span class="small faint">{{ guide.target_title }} · {{ guide.shared_at ? "已分享" : "仅自己可见" }}</span>
+      </button>
       <p v-if="!guides.length" class="empty-state">还没有指导。从上方选择一项可见的主题或玩法开始。</p>
     </div>
   </div>
@@ -216,7 +212,7 @@ onMounted(async () => {
 .guide-detail { padding-bottom: 20px; }
 .guide-summary { line-height: 1.85; }
 .guide-section { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
-.guide-section h3 { font-family: var(--font-serif); color: var(--gold); margin-bottom: 8px; }
+.guide-section h3 { font-family: var(--font-serif); color: #ffe8ba; margin-bottom: 8px; }
 .guide-section ul { padding-left: 20px; line-height: 1.85; }
 .script-list, .step-list { display: grid; gap: 10px; }
 .script-list > div, .step-list > div { padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.15); line-height: 1.7; }

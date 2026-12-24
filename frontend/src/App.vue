@@ -20,6 +20,7 @@ function switchSpace(event: Event) {
   const value=select.value;
   select.value=String(store.spaceId);
   if(value==="create"||value==="join"||value==="spaces") router.push("/account#"+value);
+  else if(value==="settings") router.push("/s/"+store.spaceId+"/settings");
   else if(Number(value)!==store.spaceId) router.push("/s/"+Number(value)+"/home");
 }
 </script>
@@ -42,11 +43,11 @@ function switchSpace(event: Event) {
         <div v-if="store.space" class="top-space">
           <select :value="store.spaceId" aria-label="切换、创建或加入空间" @change="switchSpace">
             <option v-for="item in store.spaces" :key="item.id" :value="item.id">{{ item.name }}</option>
+            <option value="settings">当前空间设置</option>
             <option value="create">＋ 创建空间</option>
             <option value="join">加入空间</option>
             <option value="spaces">我的空间</option>
           </select>
-          <RouterLink :to="`/s/${store.spaceId}/settings`" class="top-link">空间</RouterLink>
         </div>
         <button v-if="store.space" class="assistant-button" type="button" aria-label="打开之间助手" title="之间助手" @click="openAssistant">
           <Icon name="sparkle" :size="22" />
@@ -55,7 +56,6 @@ function switchSpace(event: Event) {
           <span class="avatar-sm">{{ initial }}</span>
           <span class="user-chip-name">{{ store.user.display_name }}</span>
         </RouterLink>
-        <RouterLink to="/account" class="top-account-link">账号</RouterLink>
       </div>
     </header>
 
@@ -118,17 +118,13 @@ function switchSpace(event: Event) {
   min-width: 0; max-width: 130px; padding: 5px 24px 5px 9px; border-radius: 999px; color: var(--gold);
   background: var(--card); border: 1px solid var(--line); font-size: 12px;
 }
-.top-link, .top-account-link {
-  color: var(--muted); font-size: 12px; white-space: nowrap; padding: 5px 6px; border-radius: 8px;
-}
-.top-link:hover, .top-account-link:hover { color: var(--gold); }
-@media (max-width: 560px) {
-  .top-space select { max-width: 82px; }
-  .top-link, .top-account-link, .user-chip-name { display: none; }
-  .top-space { margin-left: 0; }
-  .topbar-inner { gap: 5px; }
-}
 @media (max-width: 1050px) {
   .brand-sub, .user-chip-name { display: none; }
+}
+@media (min-width: 900px) {
+  .top-space { margin-left: 0; }
+}
+@media (max-width: 560px) {
+  .topbar-inner { gap: 7px; }
 }
 </style>

@@ -46,7 +46,7 @@ function audienceChanged(){
 </script>
 <template>
 <section class="card mb-16">
-  <div class="row between wrap"><h2>纪念时刻</h2><button v-if="!edit" class="btn btn-primary" @click="open()">＋ 记里程碑</button></div>
+  <div class="row between wrap"><h2 class="section-title">纪念时刻</h2><button v-if="!edit" class="btn btn-primary" @click="open()">＋ 记里程碑</button></div>
   <fieldset v-if="edit" :disabled="busy" class="moment">
     <label>纪念日期<input v-model="edit.day" type="date"></label>
     <template v-if="edit.owner===data.me">
@@ -77,8 +77,15 @@ function audienceChanged(){
   </fieldset>
   <article v-else v-for="m in data.items" :key="m.id" class="moment">
     <div class="row between"><small>{{m.day}} · {{m.scope==='private'?'仅自己':m.scope==='space'?'整个空间':'指定成员'}}</small><button v-if="m.editable" class="link" @click="open(m)">编辑</button></div>
-    <h3>{{m.title}}</h3><p style="white-space:pre-wrap">{{m.content}}</p>
+    <h3>{{m.title}}</h3>
+    <details v-if="m.content && m.content.length > 120">
+      <summary>查看全文</summary>
+      <p>{{ m.content }}</p>
+    </details>
+    <p v-else-if="m.content">{{ m.content }}</p>
   </article>
 </section>
 </template>
-<style scoped>.moment{display:grid;gap:10px;min-width:0;margin-top:16px;border:none;border-top:1px solid var(--line);padding:14px 0 0;overflow-wrap:anywhere}</style>
+<style scoped>.moment{display:grid;gap:10px;min-width:0;margin-top:16px;border:none;border-top:1px solid var(--line);padding:14px 0 0;overflow-wrap:anywhere}
+.moment h3,.moment p{margin:0;white-space:pre-wrap}
+</style>

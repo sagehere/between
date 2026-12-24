@@ -68,11 +68,13 @@ function removePhoto(i:number){
  const [p]=meta.photos.splice(i,1)
  editor.value!.querySelectorAll('[data-photo="'+p.id+'"]').forEach(e=>e.remove())
 }
+const albumOpen=ref(false)
 async function upload(files:File[]){
  busy.value=true
  for(const file of files){
   try{
    const photo=await post(base+"/photos",{data:await compress(file)})
+   albumOpen.value=true
    meta.photos.push({...photo,caption:""})
    failed.value=failed.value.filter(f=>f!==file)
   }catch(e){if(!failed.value.includes(file))failed.value.push(file);toast(file.name+" 上传失败："+errorMessage(e),"error")}
@@ -125,26 +127,34 @@ async function finish(save:boolean){
 </script>
 <template>
 <div class="card">
- <div class="row between"><small>仅自己可见</small><small role="status">{{status}}</small></div>
+ <div class="row between wrap">
+  <small role="status">{{status || "仅自己可见"}}</small>
+  <div class="row" v-if="!task && ready">
+   <button :disabled="busy" class="btn btn-ghost btn-sm" @click="finish(false)">取消</button>
+   <button :disabled="busy" class="btn btn-primary btn-sm" @click="finish(true)">保存日记</button>
+  </div>
+ </div>
  <button v-if="!ready && status" class="btn btn-soft" @click="loadDraft">重新读取草稿</button>
  <fieldset class="writing" :disabled="busy||!!task||!ready">
   <input v-model="title" maxlength="100" placeholder="给这篇日记起个名字…" aria-label="标题">
-  <details><summary>文字格式与段落</summary>
+  <details><summary>格式、段落与表情</summary>
    <div class="row wrap">
     <button type="button" v-for="(label,key) in {bold:'加粗',italic:'斜体',underline:'下划线',insertOrderedList:'编号',insertUnorderedList:'列表',insertHorizontalRule:'分割线',justifyLeft:'居左',justifyCenter:'居中',justifyRight:'居右',removeFormat:'清除格式'}" :key="key" @mousedown.prevent @click="command(key)">{{label}}</button>
     <button v-for="(label,key) in {h2:'标题',p:'正文',blockquote:'引用'}" :key="key" @mousedown.prevent @click="command('formatBlock',key)">{{label}}</button>
-    <label>文字<input type="color" @change="restore();command('foreColor',($event.target as HTMLInputElement).value)"></label>
-    <label>高亮<input type="color" value="#ffe088" @change="restore();command('hiliteColor',($event.target as HTMLInputElement).value)"></label>
+    <label>文字<input type="color" value="#f5ce86" @change="restore();command('foreColor',($event.target as HTMLInputElement).value)"></label>
+    <label>高亮<input type="color" value="#614782" @change="restore();command('hiliteColor',($event.target as HTMLInputElement).value)"></label>
    </div>
+   <button v-for="emoji in ['🙂','💜','🌿']" :key="emoji" @mousedown.prevent @click="command('insertText',emoji)">{{emoji}}</button>
   </details>
   <div class="row wrap">
    <label class="btn btn-soft btn-sm">＋ 照片<input class="photo-picker" type="file" multiple accept="image/*" @change="choose"></label>
    <button @mousedown.prevent @click="command('undo')">撤销</button><button @mousedown.prevent @click="command('redo')">恢复</button>
-   <button v-for="emoji in ['🙂','💜','🌿']" :key="emoji" @mousedown.prevent @click="command('insertText',emoji)">{{emoji}}</button>
   </div>
   <div ref="editor" class="story composer" aria-label="日记正文" role="textbox" aria-multiline="true" :contenteditable="ready&&!busy&&!task" @input="changed" @keyup="remember" @mouseup="remember" @blur="remember" @paste.prevent="command('insertText',$event.clipboardData?.getData('text/plain'))" @drop.prevent></div>
   <details><summary>✦ AI 写作 · 每次发送前确认</summary><div class="row wrap"><button v-for="a in actions" :key="a" @mousedown.prevent @click="ask(a)">{{a}}</button></div></details>
-  <p v-if="meta.photos.length" class="small">未插入正文的照片将展示在文末相册。</p>
+  <details v-if="meta.photos.length" :open="albumOpen" @toggle="albumOpen=($event.target as HTMLDetailsElement).open">
+   <summary>照片管理 <small>{{meta.photos.length}} 张 · 插图、说明与排序</small></summary>
+   <p class="small">未插入正文的照片将展示在文末相册。</p>
   <div v-for="(p,i) in (meta.photos as any[])" :key="p.id" class="row wrap">
    <img width="70" :src="photoUrl(p.id)" alt="照片">
    <input style="flex:1;min-width:100px" v-model="p.caption" maxlength="300" placeholder="图片说明">
@@ -153,12 +163,12 @@ async function finish(save:boolean){
    <button :disabled="i===meta.photos.length-1" aria-label="下移" @click="meta.photos.splice(i+1,0,meta.photos.splice(i,1)[0])">↓</button>
    <button @click="removePhoto(i)">移除</button>
   </div>
-  <button v-for="file in failed" :key="file.name" @click="upload([file])">重试 {{file.name}}</button>
-  <details><summary>心情、天气、日期与标签</summary>
-   <div class="writing"><input v-model="meta.mood" placeholder="心情" maxlength="80"><input v-model="meta.weather" placeholder="天气" maxlength="80"><input type="date" v-model="meta.date" aria-label="日期"><input v-model="meta.tags" maxlength="300" placeholder="标签，用逗号分隔"></div>
   </details>
-  <label><input type="checkbox" v-model="meta.favorite"> 收藏日记</label>
-  <div class="row"><button class="btn btn-primary" @click="finish(true)">保存日记</button><button @click="finish(false)">取消</button></div>
+  <button v-for="file in failed" :key="file.name" @click="upload([file])">重试 {{file.name}}</button>
+  <details><summary>心情、天气、日期、标签与收藏</summary>
+   <div class="writing"><input v-model="meta.mood" placeholder="心情" maxlength="80"><input v-model="meta.weather" placeholder="天气" maxlength="80"><input type="date" v-model="meta.date" aria-label="日期"><input v-model="meta.tags" maxlength="300" placeholder="标签，用逗号分隔"></div>
+   <label><input type="checkbox" v-model="meta.favorite"> 收藏日记</label>
+  </details>
  </fieldset>
  <div v-if="task" class="writing">
   <b>{{task}} · {{answer?'预览结果':'将发送以下文字至 AI 服务商，发送后无法收回'}}</b>

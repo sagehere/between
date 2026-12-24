@@ -232,13 +232,14 @@ async function submit() {
   position: absolute;
   inset: 0;
   z-index: -2;
-  background: var(--card);
+  background:
+    linear-gradient(180deg, rgba(8, 9, 24, 0.12) 0%, rgba(8, 9, 24, 0.36) 28%, rgba(9, 10, 26, 0.86) 64%, #0a0b20 100%);
 }
 .welcome-shade::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--card);
+  background: radial-gradient(ellipse at 50% 40%, transparent 20%, rgba(5, 6, 20, 0.45) 100%);
 }
 .welcome-inner {
   position: relative;
@@ -271,8 +272,8 @@ async function submit() {
   font-size: clamp(52px, 11vw, 88px);
   line-height: 1.1;
   letter-spacing: 0.16em;
-  color: var(--gold);
-  text-shadow: 0 0 44px rgba(113, 76, 177, 0.28), 0 4px 30px rgba(3, 4, 18, 0.65);
+  color: #fff3d6;
+  text-shadow: 0 0 44px rgba(245, 206, 134, 0.28), 0 4px 30px rgba(3, 4, 18, 0.65);
 }
 .logo-en {
   font-family: Georgia, "Times New Roman", serif;
@@ -289,14 +290,14 @@ async function submit() {
   font-family: var(--font-serif);
   font-size: clamp(19px, 3vw, 25px);
   letter-spacing: 0.1em;
-  color: var(--gold);
+  color: #ffe9c0;
 }
 .welcome-desc {
   margin: 0 0 24px;
   max-width: 38ch;
   font-size: 14.5px;
   line-height: 1.9;
-  color: var(--ink);
+  color: #d2cbe8;
 }
 .welcome-points {
   list-style: none;
@@ -311,10 +312,10 @@ async function submit() {
   align-items: flex-start;
   gap: 11px;
   font-size: 13.5px;
-  color: var(--ink);
+  color: #c7c0e0;
   line-height: 1.65;
 }
-.welcome-points strong { color: var(--gold); font-weight: 500; }
+.welcome-points strong { color: #fff3dc; font-weight: 500; }
 .point-orb {
   width: 34px;
   height: 34px;
@@ -323,8 +324,8 @@ async function submit() {
   display: grid;
   place-items: center;
   color: var(--gold);
-  background: rgba(113, 76, 177, 0.09);
-  border: 1px solid rgba(113, 76, 177, 0.2);
+  background: rgba(245, 206, 134, 0.09);
+  border: 1px solid rgba(245, 206, 134, 0.2);
   backdrop-filter: blur(8px);
 }
 
@@ -336,7 +337,7 @@ async function submit() {
   padding: 28px 26px 22px;
   border-radius: 28px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: var(--card);
+  background: linear-gradient(165deg, rgba(42, 35, 88, 0.82), rgba(17, 16, 43, 0.9));
   box-shadow: 0 30px 80px rgba(2, 3, 14, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(24px) saturate(1.15);
   -webkit-backdrop-filter: blur(24px) saturate(1.15);
@@ -357,7 +358,7 @@ async function submit() {
   font-size: 23px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: var(--gold);
+  color: #fff6e4;
   line-height: 1.4;
 }
 .auth-lead {
@@ -374,7 +375,7 @@ async function submit() {
   margin-bottom: 16px;
   border-radius: 99px;
   border: 1px solid var(--line);
-  background: var(--card);
+  background: rgba(7, 8, 24, 0.45);
 }
 .auth-tabs button {
   flex: 1;
@@ -453,7 +454,9 @@ async function submit() {
   }
   .welcome-hero { justify-self: start; padding: 30px 0; }
   .welcome-shade {
-    background: var(--card);
+    background:
+      linear-gradient(90deg, rgba(7, 8, 23, 0.1) 0%, rgba(8, 9, 25, 0.26) 42%, rgba(10, 10, 29, 0.82) 72%, rgba(10, 11, 30, 0.95) 100%),
+      linear-gradient(180deg, rgba(8, 9, 24, 0.05) 0%, rgba(8, 9, 24, 0.28) 60%, #090a20 100%);
   }
   .auth-card { padding: 34px 32px 24px; }
 }

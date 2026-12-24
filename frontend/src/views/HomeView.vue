@@ -1,13 +1,20 @@
 <script setup lang="ts">
+import DuskScape from "../components/DuskScape.vue";
 import { computed, onMounted, ref } from "vue";
 import { errorMessage, get } from "../api";
 import { store } from "../store";
 import { formatDateTimeShort } from "../utils";
-const recent=ref<any[]>([])
-const more=ref(false)
 import Icon from "../components/Icon.vue";
 
 const home = ref<any>(null);
+const recent = ref<any[]>([]);
+const more = ref(false);
+const primaryCards = computed(() => {
+  const cards = home.value?.cards || [];
+  const pending = cards.filter((card: any) => card.needed);
+  return pending.length ? pending : cards.slice(0, 1);
+});
+const remaining = computed(() => (home.value?.cards.length || 0) - primaryCards.value.length);
 const loading = ref(true);
 const error = ref("");
 
@@ -107,13 +114,19 @@ function delayFor(index: number | string): string {
     </div>
 
     <template v-else-if="home">
-      <div class="welcome-line"><small>{{home.date_label}}</small><h1 class="hero-title">{{home.greeting}}，{{store.user.display_name}}</h1></div>
+      <section class="home-hero">
+        <div class="hero-scene"><DuskScape viewBox="0 44 900 360" preserveAspectRatio="xMidYMin slice" /></div>
+        <div class="hero-veil"></div>
+        <div class="hero-copy">
+          <p class="hero-date"><span class="dot"></span> {{ home.date_label }}</p>
+          <h1 class="hero-title">{{ home.greeting }}，{{ store.user.display_name }}</h1>
+        </div>
+      </section>
       <nav class="quick" aria-label="快捷操作">
-        <RouterLink to="/records?tab=diary&new=1"><Icon name="feather"/>写日记</RouterLink>
-        <RouterLink to="/records?tab=badges&new=1"><Icon name="star"/>记里程碑</RouterLink>
-        <RouterLink to="/plans/new"><Icon name="calendar"/>新建计划</RouterLink>
+        <RouterLink class="card-soft" to="/records?tab=diary&new=1"><Icon name="feather"/>写日记</RouterLink>
+        <RouterLink class="card-soft" to="/records?tab=badges&new=1"><Icon name="star"/>记里程碑</RouterLink>
+        <RouterLink class="card-soft" to="/plans/new"><Icon name="calendar"/>新建计划</RouterLink>
       </nav>
-      <p class="small muted mb-14">课程 {{home.stats.lessons_completed}} / {{home.stats.lessons_total}}　共同兴趣 {{home.stats.matches_count||0}}</p>
       <div v-if="!home.partner_present" class="notice notice-gold invite-banner">
         <Icon name="heart" :size="19" />
         <div class="grow">
@@ -123,17 +136,11 @@ function delayFor(index: number | string): string {
         </div>
       </div>
 
-      <div class="feed-head">
-        <div>
-          <p class="eyebrow">此刻的建议</p>
-          <h2 class="section-title feed-title">待办与推荐</h2>
-        </div>
-        <span class="feed-order-note">按计划、你的进度与共同兴趣排序</span>
-      </div>
+      <h2 class="section-title feed-title">待办与推荐</h2>
 
       <div v-if="home.cards.length" class="feed-list">
         <RouterLink
-          v-for="(card, index) in (more?home.cards:home.cards.slice(0,1))"
+          v-for="(card, index) in more ? home.cards : primaryCards"
           :key="keyFor(card, index)"
           :to="linkFor(card)"
           class="feed-card"
@@ -144,29 +151,15 @@ function delayFor(index: number | string): string {
           <div class="feed-main">
             <div class="feed-meta">
               <span class="feed-type">{{ typeLabel(card) }}</span>
-              <span v-if="card.needed" class="tag tag-gold">需要你</span>
-              <span v-if="card.type === 'plan' && card.reason" class="tag" :class="card.reason === '即将开始' ? 'tag-rose' : 'tag-muted'">{{ card.reason }}</span>
               <span v-if="card.type === 'plan'" class="tag tag-lilac">{{ card.state_label }}</span>
-              <span v-if="card.type === 'review_done'" class="tag tag-green">已提交</span>
+              <span v-else-if="card.needed" class="tag tag-gold">需要你</span>
+              <span v-else-if="card.type === 'review_done'" class="tag tag-green">已提交</span>
             </div>
             <h3 class="feed-card-title">{{ card.title }}</h3>
-            <p v-if="card.type === 'plan'" class="feed-desc">
-              {{ card.note }}
-            </p>
-            <p v-else-if="card.note" class="feed-desc">{{ card.note }}</p>
-
-            <div v-if="card.type === 'plan'" class="feed-plan-meta">
-              <span v-if="card.scheduled_at"><Icon name="clock" :size="13" /> {{ formatDateTimeShort(card.scheduled_at) }}</span>
-              <span v-if="card.my_role_label">你的角色：{{ card.my_role_label }}</span>
-              <span>第 {{ card.version }} 版</span>
+            <p v-if="card.note" class="feed-desc">{{ card.note }}</p>
+            <div v-if="card.type === 'plan' && card.scheduled_at" class="feed-plan-meta">
+              <span><Icon name="clock" :size="13" /> {{ formatDateTimeShort(card.scheduled_at) }}</span>
             </div>
-            <div v-if="card.type === 'match' && card.discussion" class="feed-quote">
-              <Icon name="message" :size="14" /> <span>「{{ card.discussion }}」</span>
-            </div>
-            <div v-if="card.type === 'match' && card.creative_titles?.length" class="feed-tags">
-              <span v-for="t in card.creative_titles" :key="t" class="tag tag-lilac">{{ t }}</span>
-            </div>
-
             <div class="feed-action">
               <span>{{ card.action_label }}</span>
               <Icon name="arrow-right" :size="16" />
@@ -182,40 +175,77 @@ function delayFor(index: number | string): string {
         <RouterLink to="/explore" class="btn btn-primary btn-sm">去探索</RouterLink>
       </div>
 
-      <button v-if="home.cards.length>1" class="link mt-12" @click="more=!more">{{more?'收起':'查看其余 '+(home.cards.length-1)+' 条建议'}}</button>
+      <button v-if="remaining" class="link mt-12" :aria-expanded="more" @click="more = !more">{{more ? '收起其他建议' : '查看其余 ' + remaining + ' 条建议'}}</button>
       <section class="card mt-16">
-        <div class="row between"><h2>近期动态</h2><RouterLink class="link" to="/records">全部记录 ›</RouterLink></div>
+        <div class="row between"><h2 class="section-title">近期动态</h2><RouterLink class="link" to="/records">全部记录 ›</RouterLink></div>
         <RouterLink class="recent" v-for="r in recent" :key="r.id" to="/records">{{r.label||r.name||r.title||'共同记录'}} <small>{{formatDateTimeShort(r.date)}}</small></RouterLink>
         <p v-if="!recent.length" class="muted">还没有近期动态</p>
       </section>
-      <p v-if="!home.ai_configured" class="home-ai-hint">
-        <Icon name="info" :size="14" /> AI 接口暂未配置，以上建议由网站独立根据规则生成，仍可手动创建日记、里程碑和计划。
-      </p>
-      <p class="privacy-footnote">
-        私人日记默认只属于你 · 偏好逐项保密 · 复盘逐项决定是否分享<br />
-        看到创意不代表同意实践，任何一方都可以随时暂停或取消。
-      </p>
     </template>
   </div>
 </template>
 
 <style scoped>
-.invite-banner { margin-bottom: 20px; }
-.invite-code-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
-.invite-code {
-  font-family: "Courier New", monospace;
-  letter-spacing: 0.08em;
-  color: var(--gold);
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: var(--card);
-  border: 1px dashed rgba(113, 76, 177, 0.35);
+.home-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  min-height: clamp(184px, 30vw, 242px);
+  margin-bottom: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 22px 60px rgba(2, 3, 14, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  isolation: isolate;
+}
+.hero-scene {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
+.hero-scene :deep(svg) { width: 100%; height: 100%; }
+.hero-veil {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, rgba(8, 9, 26, 0.08) 0%, rgba(8, 9, 26, 0.22) 35%, rgba(8, 9, 26, 0.82) 100%),
+    linear-gradient(90deg, rgba(8, 9, 26, 0.45) 0%, transparent 65%);
+}
+.hero-copy {
+  position: relative;
+  padding: 26px 26px 24px;
+  min-height: clamp(184px, 30vw, 242px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+}
+.hero-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+  color: #ffe2af;
+  padding: 4px 11px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 226, 175, 0.25);
+  background: rgba(15, 12, 36, 0.35);
+  backdrop-filter: blur(8px);
+}
+.hero-title {
+  margin: 0 0 5px;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: clamp(30px, 6vw, 42px);
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  color: #fff8e8;
+  text-shadow: 0 3px 26px rgba(3, 4, 18, 0.7);
 }
 
-.feed-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 4px; }
-.feed-head .eyebrow { margin-bottom: 0; }
-.feed-title { margin: 2px 0 0; }
-.feed-order-note { font-size: 11.5px; color: var(--faint); text-align: right; padding-bottom: 4px; }
+.invite-banner { margin-bottom: 20px; }
+.feed-title { margin: 2px 0 12px; }
 .feed-list { display: flex; flex-direction: column; gap: 12px; }
 .feed-card {
   display: flex;
@@ -223,7 +253,7 @@ function delayFor(index: number | string): string {
   padding: 17px 18px;
   border-radius: 22px;
   border: 1px solid var(--line);
-  background: var(--card);
+  background: linear-gradient(155deg, rgba(43, 36, 89, 0.68), rgba(20, 19, 49, 0.8));
   box-shadow: 0 10px 30px rgba(3, 4, 18, 0.22);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -238,12 +268,12 @@ function delayFor(index: number | string): string {
 }
 .feed-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(135, 102, 195, 0.3);
+  border-color: rgba(188, 179, 240, 0.3);
   box-shadow: 0 16px 40px rgba(3, 4, 18, 0.34);
 }
 .feed-card.is-needed {
-  border-color: rgba(113, 76, 177, 0.38);
-  background: var(--card);
+  border-color: rgba(245, 206, 134, 0.38);
+  background: linear-gradient(155deg, rgba(74, 55, 64, 0.58), rgba(27, 23, 59, 0.86));
 }
 .feed-card.is-needed::before {
   content: "";
@@ -251,11 +281,11 @@ function delayFor(index: number | string): string {
   left: 0; top: 18px; bottom: 18px;
   width: 3px;
   border-radius: 0 4px 4px 0;
-  background: linear-gradient(180deg, #ffe6b1, rgba(113, 76, 177, 0.2));
-  box-shadow: 0 0 18px rgba(113, 76, 177, 0.55);
+  background: linear-gradient(180deg, #ffe6b1, rgba(245, 206, 134, 0.2));
+  box-shadow: 0 0 18px rgba(245, 206, 134, 0.55);
 }
 .feed-card.is-primary {
-  box-shadow: 0 16px 46px rgba(3, 4, 18, 0.36), 0 0 0 1px rgba(113, 76, 177, 0.06);
+  box-shadow: 0 16px 46px rgba(3, 4, 18, 0.36), 0 0 0 1px rgba(245, 206, 134, 0.06);
 }
 .feed-icon {
   width: 46px;
@@ -265,13 +295,13 @@ function delayFor(index: number | string): string {
   display: grid;
   place-items: center;
   color: var(--gold);
-  background: rgba(113, 76, 177, 0.09);
-  border: 1px solid rgba(113, 76, 177, 0.18);
+  background: rgba(245, 206, 134, 0.09);
+  border: 1px solid rgba(245, 206, 134, 0.18);
 }
-.feed-icon.review, .feed-icon.review_done { color: var(--gold); background: rgba(143, 121, 224, 0.13); border-color: rgba(135, 102, 195, 0.2); }
-.feed-icon.lesson { color: var(--gold); background: rgba(105, 154, 224, 0.11); border-color: rgba(150, 190, 240, 0.2); }
-.feed-icon.match { color: var(--green); background: rgba(112, 198, 163, 0.1); border-color: rgba(159, 227, 194, 0.2); }
-.feed-icon.preferences { color: var(--danger); background: rgba(240, 160, 190, 0.1); border-color: rgba(243, 163, 181, 0.2); }
+.feed-icon.review, .feed-icon.review_done { color: #d9ceff; background: rgba(143, 121, 224, 0.13); border-color: rgba(188, 179, 240, 0.2); }
+.feed-icon.lesson { color: #b9d9ff; background: rgba(105, 154, 224, 0.11); border-color: rgba(150, 190, 240, 0.2); }
+.feed-icon.match { color: #b7efd8; background: rgba(112, 198, 163, 0.1); border-color: rgba(159, 227, 194, 0.2); }
+.feed-icon.preferences { color: #f0c0d4; background: rgba(240, 160, 190, 0.1); border-color: rgba(243, 163, 181, 0.2); }
 .feed-main { flex: 1; min-width: 0; }
 .feed-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 5px; }
 .feed-type { font-size: 11.5px; letter-spacing: 0.08em; color: var(--gold); margin-right: 2px; }
@@ -281,33 +311,21 @@ function delayFor(index: number | string): string {
   font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--gold);
+  color: #fff6e5;
   line-height: 1.45;
 }
-.feed-desc { margin: 0 0 8px; color: var(--ink); font-size: 13px; line-height: 1.75; }
+.feed-desc { margin: 0 0 8px; color: #c9c2e2; font-size: 13px; line-height: 1.75; }
 .feed-plan-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-bottom: 9px; }
 .feed-plan-meta span { display: inline-flex; align-items: center; gap: 4px; }
-.feed-quote {
-  display: flex; align-items: flex-start; gap: 7px;
-  padding: 9px 12px; margin-bottom: 9px;
-  border-radius: 12px; background: rgba(255, 255, 255, 0.035);
-  color: var(--ink); font-size: 12.5px; line-height: 1.7; font-family: var(--font-serif);
-}
-.feed-quote .icon { margin-top: 4px; color: var(--lilac); }
-.feed-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
 .feed-action {
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 12.5px; color: var(--gold); font-weight: 500; letter-spacing: 0.03em;
 }
 .feed-card:hover .feed-action .icon { transform: translateX(3px); }
 .feed-action .icon { transition: transform 0.2s ease; }
-.home-ai-hint {
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  margin: 20px 0 0; text-align: center; font-size: 11.5px; color: var(--faint); line-height: 1.6;
-}
 @media (max-width: 520px) {
-  .feed-head { flex-direction: column; align-items: flex-start; }
-  .feed-order-note { text-align: left; padding-bottom: 0; }
+  .hero-copy { padding: 20px 18px; min-height: 156px; }
+  .home-hero { min-height: 156px; border-radius: 24px; }
   .feed-card { padding: 15px; gap: 11px; border-radius: 20px; }
   .feed-icon { width: 40px; height: 40px; border-radius: 13px; }
   .feed-card-title { font-size: 16.5px; }

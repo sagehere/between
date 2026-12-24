@@ -177,22 +177,22 @@ watch(
   font-size: clamp(26px, 5.5vw, 36px);
   line-height: 1.35;
   letter-spacing: 0.03em;
-  color: var(--ink);
+  color: #fff7e8;
   font-weight: 600;
 }
 .lesson-summary { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.8; max-width: 62ch; }
 .lesson-content { padding: 24px 24px 22px; border-color: rgba(255, 255, 255, 0.1); }
-.discussion-card { margin-top: 16px; border-color: rgba(135, 102, 195, 0.22); background: var(--card); }
-.discussion-q { margin: 4px 0 0; font-family: var(--font-serif); font-size: 19px; line-height: 1.65; color: var(--ink); }
+.discussion-card { margin-top: 16px; border-color: rgba(188, 179, 240, 0.22); background: linear-gradient(150deg, rgba(52, 35, 86, 0.68), rgba(22, 20, 54, 0.8)); }
+.discussion-q { margin: 4px 0 0; font-family: var(--font-serif); font-size: 19px; line-height: 1.65; color: #f6edff; }
 .safety-box { margin-top: 16px; }
 .safety-text { margin: 0; line-height: 1.75; }
 .sources-card { margin-top: 16px; }
 .source-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
 .source-list li { display: flex; flex-direction: column; gap: 2px; }
-.source-list a { color: var(--gold); font-size: 13px; text-decoration: underline; text-decoration-color: rgba(113, 76, 177, 0.3); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.source-list a { color: var(--gold); font-size: 13px; text-decoration: underline; text-decoration-color: rgba(245, 206, 134, 0.3); text-underline-offset: 3px; overflow-wrap: anywhere; }
 .source-url { display: block; color: var(--faint); font-size: 11px; overflow-wrap: anywhere; }
 .lesson-actions { margin-top: 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.status-line { margin: 2px 0 0; font-family: var(--font-serif); font-size: 18px; color: var(--ink); }
+.status-line { margin: 2px 0 0; font-family: var(--font-serif); font-size: 18px; color: #f7efdf; }
 .lesson-foot-note { text-align: center; line-height: 1.7; }
 @media (max-width: 480px) {
   .lesson-content { padding: 18px 17px; }

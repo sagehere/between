@@ -15,9 +15,6 @@ const loading = ref(true);
 const error = ref("");
 const busyCategory = ref("");
 const initial = computed(() => (store.user?.display_name || "月").slice(0, 1));
-const otherMembers = computed<any[]>(
-  () => (store.space?.members || []).filter((m: any) => m.id !== store.user?.id),
-);
 const usableCount = computed(() => (consents.value?.categories || []).filter((c: any) => c.usable).length);
 
 async function load() {
@@ -81,9 +78,7 @@ async function doLogout() {
   <div class="page me-page">
     <div class="page-head">
       <div>
-        <p class="eyebrow">只属于你的一部分</p>
         <h1 class="page-title">我的</h1>
-        <p class="page-sub">管理你的账号与 AI 授权，回看自己的偏好变化。两个账号彼此独立，任何一方都不能替另一方做决定。</p>
       </div>
     </div>
 
@@ -103,23 +98,20 @@ async function doLogout() {
             <h2 class="profile-name">{{ store.user.display_name }}</h2>
             <span v-if="store.user.is_admin" class="tag tag-gold"><Icon name="star" :size="11" /> 站点内容管理员</span>
           </div>
-          <p class="small muted mt-4">用户名：{{ store.user.username }} · {{ otherMembers.length ? `与其他 ${otherMembers.length} 位成员共享这个空间` : "这是你目前独自在的空间" }}</p>
-          <p class="small faint mt-4">{{ store.space?.name || "小空间" }} · {{ store.space?.member_count || 1 }} / {{ store.space?.max_members || 2 }} 位成员</p>
-          <p class="small mt-8"><RouterLink :to="`/s/${store.spaceId}/settings`" class="link">空间管理</RouterLink> · <RouterLink :to="`/s/${store.spaceId}/guides`" class="link">我的玩法指导</RouterLink> · <RouterLink to="/account" class="link">账号与消息推送</RouterLink> · <RouterLink to="/account#spaces" class="link">我的空间</RouterLink></p>
+          <p class="small muted mt-4">@{{ store.user.username }} · {{ store.space?.name }}</p>
         </div>
       </section>
+      <nav class="profile-links card mt-16" aria-label="常用入口">
+        <RouterLink to="/account#spaces">我的空间</RouterLink>
+        <RouterLink :to="`/s/${store.spaceId}/settings`">当前空间设置</RouterLink>
+        <RouterLink :to="`/s/${store.spaceId}/guides`">我的玩法指导</RouterLink>
+        <RouterLink to="/account#push">账号与消息推送</RouterLink>
+      </nav>
+
 
       <!-- AI consent -->
-      <section id="ai-consent" class="me-section">
-        <div class="section-head">
-          <div>
-            <p class="eyebrow"><Icon name="sparkle" :size="14" /> AI 与长期记忆</p>
-            <h2 class="section-title me-section-title">按类别决定：AI 能看见什么</h2>
-          </div>
-          <span class="tag" :class="aiStatus?.configured ? 'tag-green' : 'tag-muted'">
-            <span class="dot"></span> {{ aiStatus?.configured ? "AI 已配置" : "AI 未配置" }}
-          </span>
-        </div>
+      <details id="ai-consent" class="card mt-16" :open="route.query.section === 'ai'">
+        <summary>AI 授权 <small>{{ aiStatus?.configured ? "可用 " + usableCount + " 类摘要" : "未配置" }}</small></summary>
         <div class="notice notice-lilac mb-12">
           <Icon name="shield" :size="18" />
           <div>
@@ -163,17 +155,12 @@ async function doLogout() {
         <p class="small faint consent-foot">
           <Icon name="info" :size="13" /> 共同兴趣只包含所有当前成员明确匹配后的主题；已分享的复盘只包含作者主动勾选分享的字段；已分享的日记只包含主动复制到共同时间线的片段。私人日记原文、未分享的评分与单项偏好永远不会进入授权摘要。
         </p>
-      </section>
+      </details>
 
       <!-- preference changes -->
-      <section class="me-section">
-        <div class="section-head">
-          <div>
-            <p class="eyebrow"><Icon name="refresh" :size="14" /> 偏好变化</p>
-            <h2 class="section-title me-section-title">看看自己的兴趣怎样变化</h2>
-          </div>
+      <details class="card mt-12">
+        <summary>偏好变化 <small>{{ history.length }} 项</small></summary>
           <RouterLink to="/explore?tab=preferences" class="btn btn-ghost btn-sm">去回答偏好卡</RouterLink>
-        </div>
         <div v-if="history.length === 0" class="card-soft history-empty">
           <Icon name="layers" :size="20" />
           <p class="small muted">你还没有回答过偏好卡。每次改变选择都会记录在这里，只有你自己能看到。</p>
@@ -192,36 +179,23 @@ async function doLogout() {
             </div>
           </article>
         </div>
-      </section>
+      </details>
 
       <!-- admin & privacy -->
-      <section class="me-section">
-        <div class="section-head">
-          <div>
-            <p class="eyebrow"><Icon name="settings" :size="14" /> 管理与隐私</p>
-            <h2 class="section-title me-section-title">内容与账号</h2>
-          </div>
-        </div>
+      <section class="mt-12">
         <RouterLink v-if="store.user.is_admin" to="/admin" class="admin-link card">
-          <div class="icon-box gold"><Icon name="layers" :size="20" /></div>
-          <div class="grow">
-            <h3>内容管理后台</h3>
-            <p class="small muted">维护课程、偏好主题、创意与复盘模板；审核 AI 候选稿；导入或导出内容库。只涉及教学与创意素材，不包含任何人的日记、问卷答案或复盘。</p>
-          </div>
-          <Icon name="chevron-right" :size="19" />
+          <Icon name="layers" :size="18" /> 内容管理后台
+          <Icon name="chevron-right" :size="16" />
         </RouterLink>
-        <div class="card privacy-card">
-          <div class="icon-box green"><Icon name="shield" :size="20" /></div>
-          <div class="grow">
-            <h3>关于隐私与信任范围</h3>
+        <details class="card mt-12">
+          <summary>隐私与数据安全</summary>
             <p class="small muted">
               日记、偏好与复盘等敏感字段使用字段级加密保存，数据库与备份中的敏感内容为密文；备份另有加密并需要单独的备份密钥。密钥与数据库分开保管，丢失密钥将无法解密已有数据。
             </p>
             <p class="small faint mt-8">
               信任范围：你们信任 VPS 管理者。网站限制了账号读取对方的私密内容，但同时掌握服务器与解密密钥的人仍可能读取原文。AI 只在你们明确授权且主动发送请求时，才会收到按当前授权整理的摘要。
             </p>
-          </div>
-        </div>
+        </details>
         <button type="button" class="btn btn-rose logout-btn" @click="doLogout"><Icon name="arrow-right" :size="15" /> 退出登录</button>
       </section>
     </template>
@@ -229,51 +203,54 @@ async function doLogout() {
 </template>
 
 <style scoped>
+.profile-links { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 10px; }
+.profile-links a { padding: 10px 0; text-align: center; color: var(--gold); font-size: 14px; }
+.profile-links a:hover { background: var(--line); border-radius: 10px; }
 .profile-card { display: flex; align-items: center; gap: 15px; padding: 19px 20px; margin-bottom: 13px; }
-.profile-avatar { width: 64px; height: 64px; flex: none; border-radius: 50%; display: grid; place-items: center; font-family: var(--font-serif); font-size: 28px; color: #2a1c0d; background: radial-gradient(circle at 30% 25%, #fff5d8, #efc77d 62%, #b98546); box-shadow: 0 0 28px rgba(113, 76, 177, 0.28), inset 0 1px 2px rgba(255, 255, 255, 0.6); }
-.profile-name { margin: 0; font-family: var(--font-serif); font-size: 24px; font-weight: 600; color: var(--gold); letter-spacing: 0.04em; }
-.invite-card { display: flex; align-items: flex-start; gap: 13px; padding: 18px; margin-bottom: 8px; border-color: rgba(113, 76, 177, 0.28); background: var(--card); }
-.invite-card.compact { border-color: var(--line); background: var(--card); }
-.invite-card h3 { margin: 0 0 5px; font-family: var(--font-serif); font-size: 17px; font-weight: 500; color: var(--gold); }
+.profile-avatar { width: 64px; height: 64px; flex: none; border-radius: 50%; display: grid; place-items: center; font-family: var(--font-serif); font-size: 28px; color: #2a1c0d; background: radial-gradient(circle at 30% 25%, #fff5d8, #efc77d 62%, #b98546); box-shadow: 0 0 28px rgba(245, 206, 134, 0.28), inset 0 1px 2px rgba(255, 255, 255, 0.6); }
+.profile-name { margin: 0; font-family: var(--font-serif); font-size: 24px; font-weight: 600; color: #fff6e4; letter-spacing: 0.04em; }
+.invite-card { display: flex; align-items: flex-start; gap: 13px; padding: 18px; margin-bottom: 8px; border-color: rgba(245, 206, 134, 0.28); background: linear-gradient(155deg, rgba(66, 51, 78, 0.62), rgba(23, 20, 56, 0.85)); }
+.invite-card.compact { border-color: var(--line); background: linear-gradient(155deg, rgba(38, 35, 81, 0.6), rgba(20, 19, 48, 0.85)); }
+.invite-card h3 { margin: 0 0 5px; font-family: var(--font-serif); font-size: 17px; font-weight: 500; color: #fff3df; }
 .invite-card p { margin: 0; line-height: 1.75; }
 .invite-code-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 11px; }
-.invite-code { font-family: "Courier New", monospace; letter-spacing: 0.08em; font-size: 16px; color: var(--gold); padding: 7px 13px; border-radius: 10px; background: var(--card); border: 1px dashed rgba(113, 76, 177, 0.4); }
+.invite-code { font-family: "Courier New", monospace; letter-spacing: 0.08em; font-size: 16px; color: #ffe6b5; padding: 7px 13px; border-radius: 10px; background: rgba(8, 8, 24, 0.55); border: 1px dashed rgba(245, 206, 134, 0.4); }
 .me-section { margin-top: 24px; }
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 11px; }
 .section-head .eyebrow { margin-bottom: 2px; }
 .me-section-title { margin: 0; font-size: 20px; }
-.consent-summary { padding: 9px 13px; margin-bottom: 10px; border-radius: 13px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); font-size: 12.5px; color: var(--ink); line-height: 1.7; }
+.consent-summary { padding: 9px 13px; margin-bottom: 10px; border-radius: 13px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); font-size: 12.5px; color: #e7dff8; line-height: 1.7; }
 .consent-summary strong { color: var(--gold); font-family: Georgia, serif; font-size: 16px; font-weight: 500; }
 .consent-list { display: flex; flex-direction: column; gap: 9px; }
 .consent-card { display: flex; align-items: flex-start; gap: 14px; padding: 15px 16px; transition: border-color 0.2s ease, background 0.2s ease; }
-.consent-card.allowed { border-color: rgba(135, 102, 195, 0.26); background: var(--card); }
-.consent-card.usable { border-color: rgba(113, 76, 177, 0.28); }
-.consent-card h3 { margin: 0; font-family: var(--font-serif); font-size: 16.5px; font-weight: 500; color: var(--ink); }
+.consent-card.allowed { border-color: rgba(188, 179, 240, 0.26); background: linear-gradient(155deg, rgba(49, 41, 98, 0.68), rgba(23, 21, 56, 0.84)); }
+.consent-card.usable { border-color: rgba(245, 206, 134, 0.28); }
+.consent-card h3 { margin: 0; font-family: var(--font-serif); font-size: 16.5px; font-weight: 500; color: #fbf2e2; }
 .consent-desc { margin: 6px 0 7px; font-size: 12.5px; line-height: 1.75; color: var(--muted); }
 .consent-state-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .consent-state { font-size: 11.5px; color: var(--faint); }
 .consent-state.active { color: var(--green); }
-.consent-state.waiting { color: var(--gold); }
+.consent-state.waiting { color: #f0cd95; }
 .switch { width: 46px; height: 27px; flex: none; border-radius: 99px; background: rgba(255, 255, 255, 0.09); border: 1px solid var(--line-strong); position: relative; transition: background 0.22s ease, border-color 0.22s ease; margin-top: 2px; }
 .switch span { position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #a7a1c6; transition: transform 0.22s ease, background 0.22s ease; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3); }
-.switch.on { background: rgba(113, 76, 177, 0.24); border-color: rgba(113, 76, 177, 0.55); }
+.switch.on { background: rgba(245, 206, 134, 0.24); border-color: rgba(245, 206, 134, 0.55); }
 .switch.on span { transform: translateX(19px); background: linear-gradient(135deg, #fff1cc, #f0c47a); }
 .consent-foot { display: flex; align-items: flex-start; gap: 5px; margin: 12px 4px 0; line-height: 1.75; }
 .consent-foot .icon { margin-top: 3px; flex: none; }
 .history-empty { display: flex; align-items: center; gap: 10px; padding: 16px; color: var(--gold); }
 .history-empty p { margin: 0; line-height: 1.7; }
 .history-list { display: flex; flex-direction: column; gap: 8px; }
-.history-card h3 { margin: 0; font-family: var(--font-serif); font-size: 16px; font-weight: 500; color: var(--ink); }
+.history-card h3 { margin: 0; font-family: var(--font-serif); font-size: 16px; font-weight: 500; color: #f8efdf; }
 .history-flow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .history-flow > .icon { color: var(--faint); }
-.history-choice { display: inline-flex; flex-direction: column; gap: 1px; padding: 4px 10px; border-radius: 10px; font-size: 12px; color: var(--ink); background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); line-height: 1.5; }
+.history-choice { display: inline-flex; flex-direction: column; gap: 1px; padding: 4px 10px; border-radius: 10px; font-size: 12px; color: #e7dff8; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); line-height: 1.5; }
 .history-choice small { font-size: 9.5px; color: var(--faint); }
-.history-choice.interested { color: var(--gold); border-color: rgba(113, 76, 177, 0.28); }
-.history-choice.curious { color: var(--gold); border-color: rgba(135, 102, 195, 0.25); }
-.history-choice.refuse { color: var(--danger); border-color: rgba(243, 163, 181, 0.22); }
+.history-choice.interested { color: #ffe1a6; border-color: rgba(245, 206, 134, 0.28); }
+.history-choice.curious { color: #d7ccff; border-color: rgba(188, 179, 240, 0.25); }
+.history-choice.refuse { color: #f2c2cd; border-color: rgba(243, 163, 181, 0.22); }
 .admin-link { display: flex; align-items: center; gap: 13px; padding: 16px 17px; margin-bottom: 10px; transition: border-color 0.2s ease, transform 0.2s ease; }
-.admin-link:hover { border-color: rgba(113, 76, 177, 0.35); transform: translateY(-1px); }
-.admin-link h3, .privacy-card h3 { margin: 0 0 4px; font-family: var(--font-serif); font-size: 17px; font-weight: 500; color: var(--gold); }
+.admin-link:hover { border-color: rgba(245, 206, 134, 0.35); transform: translateY(-1px); }
+.admin-link h3, .privacy-card h3 { margin: 0 0 4px; font-family: var(--font-serif); font-size: 17px; font-weight: 500; color: #fff3df; }
 .admin-link p, .privacy-card p { margin: 0; line-height: 1.75; }
 .admin-link > .icon { color: var(--gold); flex: none; }
 .icon-box.gold { color: var(--gold); }
