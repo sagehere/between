@@ -1,23 +1,16 @@
 from __future__ import annotations
 
-import hashlib
-import json
-import secrets
 import sqlite3
-import time
-from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import httpx
-
+from . import channels
+from .channels import PushError
 from .config import Settings
 from .crypto import Cipher
+from .services import active_participant_ids
 from .spaces_service import active_membership
-from .utc import now_iso, now_utc, parse_dt, to_iso
-
-WECHAT_OAUTH_AUTHORIZE = "https://open.weixin.qq.com/connect/oauth2/authorize"
-WECHAT_API = "https://api.weixin.qq.com"
+from .utc import now_iso, now_utc, to_iso
 
 CATEGORIES: list[dict[str, str]] = [
     {
@@ -63,109 +56,11 @@ EVENT_LABELS = {
     "member_joined": "有成员加入了空间",
     "member_left": "有成员离开了空间",
     "membership_changed": "计划参与者发生变化，需要重新确认",
-    "push_test": "微信通知连接成功",
+    "push_test": "通知连接成功",
 }
-
-_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
-
-
-class PushError(Exception):
-    def __init__(self, message: str, *, transient: bool = True):
-        super().__init__(message)
-        self.message = message
-        self.transient = transient
-
 
 def category_list() -> list[dict[str, str]]:
     return [dict(item) for item in CATEGORIES]
-
-
-def _http(settings: Settings) -> httpx.Client:
-    return httpx.Client(
-        timeout=settings.wechat_timeout,
-        transport=settings.wechat_transport,
-    )
-
-
-def get_access_token(settings: Settings) -> str:
-    key = settings.wechat_app_id
-    cached = _TOKEN_CACHE.get(key)
-    if cached and cached[1] > time.time() + 60:
-        return cached[0]
-    try:
-        with _http(settings) as client:
-            response = client.get(
-                WECHAT_API + "/cgi-bin/token",
-                params={
-                    "grant_type": "client_credential",
-                    "appid": settings.wechat_app_id,
-                    "secret": settings.wechat_app_secret,
-                },
-            )
-        data = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise PushError("微信服务暂时无法连接") from exc
-    if response.status_code >= 400 or not data.get("access_token"):
-        code = data.get("errcode")
-        raise PushError(f"微信令牌获取失败（{code or response.status_code}）")
-    token = str(data["access_token"])
-    expires_in = int(data.get("expires_in") or 7200)
-    _TOKEN_CACHE[key] = (token, time.time() + expires_in)
-    return token
-
-
-def send_template(
-    settings: Settings,
-    openid: str,
-    *,
-    category_label: str,
-    event_label: str,
-    url: str = "",
-    title: str = "",
-) -> None:
-    if not settings.wechat_configured:
-        raise PushError("微信服务尚未配置", transient=False)
-    if not openid:
-        raise PushError("没有微信绑定", transient=False)
-    token = get_access_token(settings)
-
-    def payload(access_token: str) -> httpx.Response:
-        thing2 = (title.strip() if title.strip() else event_label)
-        data = {
-            "thing1": {"value": category_label[:20]},
-            "thing2": {"value": thing2[:20]},
-            "time3": {"value": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")},
-        }
-        body = {
-            "touser": openid,
-            "template_id": settings.wechat_template_id,
-            "data": data,
-        }
-        if url:
-            body["url"] = url
-        with _http(settings) as client:
-            return client.post(
-                WECHAT_API + "/cgi-bin/message/template/send",
-                params={"access_token": access_token},
-                json=body,
-            )
-
-    try:
-        response = payload(token)
-        data = response.json()
-        if data.get("errcode") in (40001, 42001):
-            _TOKEN_CACHE.pop(settings.wechat_app_id, None)
-            response = payload(get_access_token(settings))
-            data = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise PushError("微信服务暂时无法连接") from exc
-    if response.status_code >= 500 or data.get("errcode") in (-1, 45009, 45011):
-        raise PushError("微信服务暂时不可用")
-    if response.status_code >= 400 or data.get("errcode", 0) != 0:
-        raise PushError(
-            f"微信拒绝了这条通知（{data.get('errcode') or response.status_code}）",
-            transient=False,
-        )
 
 
 def space_policy(db: sqlite3.Connection, space_id: int) -> dict[str, dict]:
@@ -207,12 +102,12 @@ def set_space_policy(
         )
 
 
-def user_preferences(db: sqlite3.Connection, space_id: int, user_id: int) -> dict[str, dict]:
+def user_preferences(db: sqlite3.Connection, space_id: int, user_id: int, channel: str) -> dict[str, dict]:
     rows = {
         row["category"]: row
         for row in db.execute(
-            "SELECT * FROM user_push_preferences WHERE space_id = ? AND user_id = ?",
-            (space_id, user_id),
+            "SELECT * FROM user_push_preferences WHERE space_id = ? AND user_id = ? AND channel = ?",
+            (space_id, user_id, channel),
         ).fetchall()
     }
     return {
@@ -225,25 +120,29 @@ def user_preferences(db: sqlite3.Connection, space_id: int, user_id: int) -> dic
 
 
 def set_user_preferences(
-    db: sqlite3.Connection, space_id: int, user_id: int, values: dict[str, dict]
+    db: sqlite3.Connection, space_id: int, user_id: int, channel: str, values: dict[str, dict]
 ) -> None:
     ts = now_iso()
-    current = user_preferences(db, space_id, user_id)
+    current = user_preferences(db, space_id, user_id, channel)
     for category in CATEGORY_KEYS:
         value = values.get(category) if category in values else current[category]
         value = value or {}
         enabled = bool(value.get("enabled", False))
-        include_title = bool(value.get("include_title", False)) and enabled
+        include_title = bool(value.get("include_title", False)) and enabled and category.startswith("plan_")
+        if not enabled and current[category]["enabled"]:
+            db.execute("""UPDATE notification_outbox SET status='cancelled', title_enc=''
+                          WHERE space_id=? AND user_id=? AND channel=? AND category=?
+                          AND status IN ('pending','sending')""", (space_id, user_id, channel, category))
         db.execute(
             """
             INSERT INTO user_push_preferences
-                (space_id, user_id, category, enabled, include_title, updated_at)
-            VALUES (?,?,?,?,?,?)
-            ON CONFLICT(space_id, user_id, category) DO UPDATE SET
+                (space_id, user_id, category, enabled, include_title, updated_at, channel)
+            VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(space_id, user_id, category, channel) DO UPDATE SET
                 enabled = excluded.enabled, include_title = excluded.include_title,
                 updated_at = excluded.updated_at
             """,
-            (space_id, user_id, category, 1 if enabled else 0, 1 if include_title else 0, ts),
+            (space_id, user_id, category, 1 if enabled else 0, 1 if include_title else 0, ts, channel),
         )
 
 
@@ -279,12 +178,6 @@ def set_notification_settings(
     return notification_settings(db, user_id)
 
 
-def _binding(db: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
-    return db.execute(
-        "SELECT * FROM wechat_bindings WHERE user_id = ? AND active = 1", (user_id,)
-    ).fetchone()
-
-
 def enqueue_event(
     db: sqlite3.Connection,
     cipher: Cipher,
@@ -318,32 +211,31 @@ def enqueue_event(
             continue
         if active_membership(db, space_id, int(user_id)) is None:
             continue
-        pref = db.execute(
-            "SELECT enabled, include_title FROM user_push_preferences WHERE space_id = ? AND user_id = ? AND category = ?",
+        prefs = db.execute(
+            """SELECT p.* FROM user_push_preferences p JOIN push_bindings b USING(user_id, channel)
+               WHERE space_id=? AND user_id=? AND category=? AND enabled=1 AND active=1""",
             (space_id, user_id, category),
-        ).fetchone()
-        if pref is None or not pref["enabled"]:
-            continue
-        if _binding(db, int(user_id)) is None:
-            continue
-        stored_title = (
-            cipher.encrypt_text(title[:120])
-            if title and pref["include_title"] and policy["allow_title"]
-            else ""
-        )
-        cur = db.execute(
-            """
-            INSERT OR IGNORE INTO notification_outbox
-                (dedupe_key, space_id, user_id, event_type, category, resource_type, resource_id,
-                 title_enc, status, next_attempt_at, created_at)
-            VALUES (?,?,?,?,?,?,?,?, 'pending', ?, ?)
-            """,
-            (
-                f"{dedupe_key}:{user_id}", space_id, user_id, event_type, category,
-                resource_type, resource_id, stored_title, now, now,
-            ),
-        )
-        created += cur.rowcount
+        ).fetchall()
+        for pref in prefs:
+            channel = pref["channel"]
+            stored_title = (
+                cipher.encrypt_text(title[:120])
+                if title and pref["include_title"] and policy["allow_title"]
+                else ""
+            )
+            cur = db.execute(
+                """
+                INSERT OR IGNORE INTO notification_outbox
+                    (channel, dedupe_key, space_id, user_id, event_type, category, resource_type, resource_id,
+                     title_enc, status, next_attempt_at, created_at)
+                VALUES (?,?,?,?,?,?,?,?,?, 'pending', ?, ?)
+                """,
+                (
+                    channel, f"{dedupe_key}:{user_id}:{channel}", space_id, user_id, event_type, category,
+                    resource_type, resource_id, stored_title, now, now,
+                ),
+            )
+            created += cur.rowcount
     return created
 
 
@@ -448,36 +340,41 @@ def dispatch_pending(
     *,
     limit_batches: int = 3,
 ) -> dict:
-    if not settings.wechat_configured:
-        return {"configured": False, "sent": 0, "failed": 0, "cancelled": 0}
     sent = failed = cancelled = 0
     for _ in range(limit_batches):
         rows = _claim(db, now_iso())
         if not rows:
             break
         for row in rows:
+            channel = row["channel"]
+            if not db.execute("SELECT 1 FROM notification_outbox WHERE id=? AND status='sending'", (row["id"],)).fetchone():
+                continue
             space_id = int(row["space_id"])
             user_id = int(row["user_id"])
             pref = db.execute(
-                "SELECT enabled, include_title FROM user_push_preferences WHERE space_id=? AND user_id=? AND category=?",
-                (space_id, user_id, row["category"]),
+                "SELECT enabled, include_title FROM user_push_preferences WHERE space_id=? AND user_id=? AND category=? AND channel=?",
+                (space_id, user_id, row["category"], channel),
             ).fetchone()
             policy = space_policy(db, space_id)[row["category"]]
-            binding = _binding(db, user_id)
+            config = channels.resolve(db, settings, cipher, channel)
+            binding = channels.binding(db, user_id, channel, config)
             if (
                 active_membership(db, space_id, user_id) is None
                 or not policy["allowed"]
                 or pref is None or not pref["enabled"]
-                or binding is None
+                or not binding or not binding["active"]
+                or (row["resource_type"] == "plan" and user_id not in active_participant_ids(db, row["resource_id"]))
             ):
                 _cancel(db, row["id"], "接收条件已撤回")
+                db.commit()
                 cancelled += 1
                 continue
             if _quiet_now(db, user_id, settings):
                 db.execute(
-                    "UPDATE notification_outbox SET status='pending', next_attempt_at=?, locked_until=NULL WHERE id=?",
+                    "UPDATE notification_outbox SET status='pending', next_attempt_at=?, locked_until=NULL WHERE id=? AND status='sending'",
                     (to_iso(now_utc() + timedelta(minutes=30)), row["id"]),
                 )
+                db.commit()
                 cancelled += 1
                 continue
             title = (
@@ -487,34 +384,34 @@ def dispatch_pending(
             )
             label = next((c["label"] for c in CATEGORIES if c["key"] == row["category"]), "空间通知")
             try:
-                openid = cipher.decrypt_text(binding["openid_enc"])
-                send_template(
-                    settings, openid, category_label=label,
-                    event_label=EVENT_LABELS.get(row["event_type"], "有新的空间动态"),
-                    url=_link(settings, row), title=title,
-                )
+                parts = [EVENT_LABELS.get(row["event_type"], "有新的空间动态"), title]
+                if settings.public_base_url:
+                    parts.append(_link(settings, row))
+                channels.send(settings, config, cipher.decrypt_text(binding["target_enc"]), label,
+                              "\n".join(filter(None, parts)))
             except PushError as exc:
                 attempts = int(row["attempts"]) + 1
                 permanent = (not exc.transient) or attempts >= 5
                 if permanent:
                     db.execute(
-                        "UPDATE notification_outbox SET status='failed', attempts=?, locked_until=NULL, title_enc='', last_error=? WHERE id=?",
+                        "UPDATE notification_outbox SET status='failed', attempts=?, locked_until=NULL, title_enc='', last_error=? WHERE id=? AND status='sending'",
                         (attempts, exc.message[:200], row["id"]),
                     )
                     failed += 1
                 else:
-                    backoff = min(3600, 60 * (2 ** (attempts - 1)))
+                    backoff = max(exc.retry_after, min(3600, 60 * (2 ** (attempts - 1))))
                     db.execute(
-                        "UPDATE notification_outbox SET status='pending', attempts=?, next_attempt_at=?, locked_until=NULL, last_error=? WHERE id=?",
+                        "UPDATE notification_outbox SET status='pending', attempts=?, next_attempt_at=?, locked_until=NULL, last_error=? WHERE id=? AND status='sending'",
                         (attempts, to_iso(now_utc() + timedelta(seconds=backoff)), exc.message[:200], row["id"]),
                     )
+                db.commit()
                 continue
             db.execute(
                 "UPDATE notification_outbox SET status='sent', attempts=attempts+1, sent_at=?, locked_until=NULL, title_enc='', last_error='' WHERE id=?",
                 (now_iso(), row["id"]),
             )
+            db.commit()
             sent += 1
-        db.commit()
     return {"configured": True, "sent": sent, "failed": failed, "cancelled": cancelled}
 
 
@@ -538,6 +435,7 @@ def enqueue_due_reminders(db: sqlite3.Connection, cipher: Cipher, settings: Sett
         created += enqueue_event(
             db, cipher, space_id=int(plan["space_id"]), event_type="plan_reminder",
             category="plan_reminder", resource_type="plan", resource_id=plan["id"],
+            recipients=list(active_participant_ids(db, plan["id"])),
             title=title, dedupe_key=f"plan_reminder:{plan['id']}:{plan['version']}:{plan['scheduled_at']}",
         )
     db.commit()
@@ -554,44 +452,3 @@ def notification_tick(settings: Settings) -> dict:
         return dispatch_pending(db, settings, cipher)
     finally:
         db.close()
-
-
-def new_oauth_state() -> str:
-    return secrets.token_urlsafe(32)
-
-
-def oauth_state_hash(state: str) -> str:
-    return hashlib.sha256(state.encode()).hexdigest()
-
-
-def oauth_url(settings: Settings, state: str) -> str:
-    query = urlencode(
-        {
-            "appid": settings.wechat_app_id,
-            "redirect_uri": settings.wechat_redirect_uri,
-            "response_type": "code",
-            "scope": "snsapi_base",
-            "state": state,
-        }
-    )
-    return f"{WECHAT_OAUTH_AUTHORIZE}?{query}#wechat_redirect"
-
-
-def exchange_code(settings: Settings, code: str) -> str:
-    try:
-        with _http(settings) as client:
-            response = client.get(
-                WECHAT_API + "/sns/oauth2/access_token",
-                params={
-                    "appid": settings.wechat_app_id,
-                    "secret": settings.wechat_app_secret,
-                    "code": code,
-                    "grant_type": "authorization_code",
-                },
-            )
-        data = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise PushError("无法完成微信授权") from exc
-    if not data.get("openid"):
-        raise PushError("微信授权未返回身份，请重试", transient=False)
-    return str(data["openid"])

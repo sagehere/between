@@ -105,7 +105,7 @@ async function doLogout() {
           </div>
           <p class="small muted mt-4">用户名：{{ store.user.username }} · {{ otherMembers.length ? `与其他 ${otherMembers.length} 位成员共享这个空间` : "这是你目前独自在的空间" }}</p>
           <p class="small faint mt-4">{{ store.space?.name || "小空间" }} · {{ store.space?.member_count || 1 }} / {{ store.space?.max_members || 2 }} 位成员</p>
-          <p class="small mt-8"><RouterLink :to="`/s/${store.spaceId}/settings`" class="link">空间管理</RouterLink> · <RouterLink :to="`/s/${store.spaceId}/guides`" class="link">我的玩法指导</RouterLink> · <RouterLink to="/account" class="link">账号与微信通知</RouterLink></p>
+          <p class="small mt-8"><RouterLink :to="`/s/${store.spaceId}/settings`" class="link">空间管理</RouterLink> · <RouterLink :to="`/s/${store.spaceId}/guides`" class="link">我的玩法指导</RouterLink> · <RouterLink to="/account" class="link">账号与消息推送</RouterLink></p>
         </div>
       </section>
 

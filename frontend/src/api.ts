@@ -32,7 +32,7 @@ export async function api<T = any>(path: string, options: ApiOptions = {}): Prom
   const spaceMatch = window.location.pathname.match(/^\/s\/(\d+)(?:\/|$)/);
   const exempt = [
     "/api/auth", "/api/admin", "/api/spaces", "/api/invitations",
-    "/api/push", "/api/health", "/api/wechat",
+    "/api/push", "/api/health",
   ];
   if (
     spaceMatch &&
@@ -86,3 +86,5 @@ export function errorMessage(error: any): string {
   if (error?.message) return String(error.message);
   return "操作失败，请稍后再试";
 }
+
+export const pushNames = { pushplus: "PushPlus", telegram: "Telegram" };

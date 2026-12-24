@@ -49,13 +49,11 @@ class Settings:
     ai_timeout: float = 25.0
     ai_max_tokens: int = 0
     ai_transport: Any = None
-    wechat_app_id: str = ""
-    wechat_app_secret: str = field(default="", repr=False)
-    wechat_template_id: str = ""
-    wechat_redirect_uri: str = ""
+    pushplus_token: str = field(default="", repr=False)
+    pushplus_secret: str = field(default="", repr=False)
+    telegram_token: str = field(default="", repr=False)
     public_base_url: str = ""
-    wechat_timeout: float = 8.0
-    wechat_transport: Any = None
+    push_transport: Any = None
     notification_worker_enabled: bool = False
     notification_poll_seconds: int = 60
     login_max_failures: int = 5
@@ -65,16 +63,6 @@ class Settings:
     @property
     def ai_configured(self) -> bool:
         return bool(self.ai_base_url and self.ai_model)
-
-    @property
-    def wechat_configured(self) -> bool:
-        return bool(
-            self.wechat_app_id
-            and self.wechat_app_secret
-            and self.wechat_template_id
-            and self.wechat_redirect_uri
-            and self.public_base_url
-        )
 
     def with_changes(self, **kwargs: Any) -> "Settings":
         return replace(self, **kwargs)
@@ -132,12 +120,10 @@ def load_settings() -> Settings:
         ai_model=os.environ.get("AI_MODEL", "").strip(),
         ai_timeout=_float_env("AI_TIMEOUT_SECONDS", 25.0),
         ai_max_tokens=_int_env("AI_MAX_TOKENS", 0),
-        wechat_app_id=os.environ.get("WECHAT_APP_ID", "").strip(),
-        wechat_app_secret=_read_secret("WECHAT_APP_SECRET", "WECHAT_APP_SECRET_FILE"),
-        wechat_template_id=os.environ.get("WECHAT_TEMPLATE_ID", "").strip(),
-        wechat_redirect_uri=os.environ.get("WECHAT_REDIRECT_URI", "").strip(),
+        pushplus_token=_read_secret("PUSHPLUS_TOKEN", "PUSHPLUS_TOKEN_FILE"),
+        pushplus_secret=_read_secret("PUSHPLUS_SECRET_KEY", "PUSHPLUS_SECRET_KEY_FILE"),
+        telegram_token=_read_secret("TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_TOKEN_FILE"),
         public_base_url=os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/"),
-        wechat_timeout=_float_env("WECHAT_TIMEOUT_SECONDS", 8.0),
         notification_worker_enabled=_bool_env("PUSH_WORKER_ENABLED", True),
         notification_poll_seconds=max(10, _int_env("PUSH_POLL_SECONDS", 60)),
         login_max_failures=_int_env("APP_LOGIN_MAX_FAILURES", 5),

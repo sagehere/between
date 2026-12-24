@@ -137,8 +137,20 @@ try {
   const libraryStatus = await bobContext.request.get(`${base}/api/spaces/${spaceId}/library`);
   if (libraryStatus.status() !== 403) throw new Error(`member library access should be 403, got ${libraryStatus.status()}`);
   await alice.goto(`${base}/account`, { waitUntil: "networkidle" });
-  await alice.getByText("微信通知").first().waitFor();
+  await alice.getByText("消息推送").first().waitFor();
   await shot(alice, "06-account.png");
+  await alice.goto(base + "/admin");
+  await alice.getByRole("button", { name: "推送配置" }).click();
+  await alice.getByRole("heading", { name: "Telegram" }).waitFor();
+  await alice.goto(base + "/s/" + spaceId + "/settings");
+  const notifications = alice.locator("section").filter({ hasText: "这个空间想收到什么" });
+  await notifications.locator(".notify-list").nth(1).locator("input").first().check();
+  await notifications.getByRole("button", { name: "保存我的通知选择" }).click();
+  await alice.getByText("通知偏好已保存").first().waitFor();
+  await alice.reload();
+  await notifications.getByRole("heading", { name: "Telegram" }).waitFor();
+  if (await notifications.locator(".notify-list input:checked").count() !== 1)
+    throw new Error("channel preferences did not persist independently");
   console.log("spaces browser smoke passed");
 } finally {
   await browser.close();

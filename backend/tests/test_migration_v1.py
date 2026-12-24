@@ -94,7 +94,7 @@ def test_v1_database_migrates_and_still_logs_in(tmp_path):
     migrate(path)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
-    assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "4"
+    assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "5"
     assert "space_id" not in [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
     assert conn.execute("SELECT COUNT(*) FROM space_memberships").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM plan_participants WHERE plan_id=?", (plan_id,)).fetchone()[0] == 2
@@ -118,3 +118,24 @@ def test_v1_database_migrates_and_still_logs_in(tmp_path):
     assert login.status_code == 200, login.text
     assert client.get("/api/preferences/me").json()["items"][0]["choice"] == "interested"
     assert client.get(f"/api/plans/{plan_id}").status_code == 200
+
+
+def test_v4_push_tables_upgrade_without_replaying_old_jobs(env):
+    from support import setup_couple
+    setup_couple(env)
+    db = env.raw_db()
+    db.executescript("""
+        UPDATE schema_meta SET value='4' WHERE key='schema_version';
+        DROP TABLE user_push_preferences;
+        CREATE TABLE user_push_preferences(space_id INTEGER, user_id INTEGER, category TEXT);
+        ALTER TABLE notification_outbox DROP COLUMN channel;
+        INSERT INTO notification_outbox(dedupe_key, space_id, user_id, event_type, category,
+            title_enc, next_attempt_at, created_at) VALUES ('old',1,1,'plan_created','plan_action','old','','');
+    """)
+    db.close()
+    migrate(env.settings.db_path)
+    migrate(env.settings.db_path)
+    db = env.raw_db()
+    assert tuple(db.execute("SELECT status,title_enc FROM notification_outbox").fetchone()) == ("cancelled", "")
+    assert "channel" in [r[1] for r in db.execute("PRAGMA table_info(user_push_preferences)")]
+    db.close()

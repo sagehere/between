@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from . import push_service
+from . import channels, push_service
 from .config import Settings, load_settings
 from .crypto import Cipher
 from .db import connect, init_db
@@ -35,8 +35,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        task: asyncio.Task | None = None
-        if settings.notification_worker_enabled and settings.wechat_configured:
+        task = None
+        if settings.notification_worker_enabled:
             async def worker():
                 while True:
                     try:
@@ -45,7 +45,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         logger.exception("notification worker failed")
                     await asyncio.sleep(max(10, settings.notification_poll_seconds))
 
-            task = asyncio.create_task(worker())
+            async def receive():
+                sender, offset = None, 0
+                while True:
+                    try:
+                        sender, offset = await asyncio.to_thread(channels.poll, settings, cipher, sender, offset)
+                        if not sender:
+                            await asyncio.sleep(5)
+                    except Exception:
+                        logger.warning("Telegram 轮询失败，请检查网络、凭据和 Webhook 冲突")
+                        await asyncio.sleep(15)
+
+            task = asyncio.gather(worker(), receive())
         try:
             yield
         finally:
@@ -77,13 +88,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         response.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; img-src 'self' data: https://mp.weixin.qq.com blob:; style-src 'self' 'unsafe-inline'; "
             "script-src 'self'; connect-src 'self'; font-src 'self' data:; object-src 'none'; "
             "base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
         )
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
+
+    @app.exception_handler(channels.PushError)
+    async def push_error(request: Request, exc: channels.PushError):
+        return JSONResponse(status_code=503 if exc.transient else 422, content={"detail": exc.message})
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError):

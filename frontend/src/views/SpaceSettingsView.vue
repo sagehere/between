@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
-import { api, errorMessage, get, patch, post, put } from "../api";
+import { pushNames, api, errorMessage, get, patch, post, put } from "../api";
 import { refreshMe, store, toast } from "../store";
 
 const router = useRouter();
@@ -11,7 +11,7 @@ const edit = reactive({ name: "", max_members: 3 });
 const invitations = ref<any[]>([]);
 const createdLink = ref("");
 const notifications = ref<any>(null);
-const prefs = reactive<Record<string, { enabled: boolean; include_title: boolean }>>({});
+const prefs = reactive<Record<string, Record<string, { enabled: boolean; include_title: boolean }>>>({});
 const policies = reactive<Record<string, { allowed: boolean; allow_title: boolean }>>({});
 const transferTo = ref(0);
 const deleteConfirm = ref("");
@@ -19,8 +19,8 @@ const busy = ref(false);
 
 function fillNotifications(data: any) {
   notifications.value = data;
+  Object.assign(prefs, data.preferences);
   for (const category of data.categories) {
-    prefs[category.key] = { enabled: category.enabled, include_title: category.include_title };
     policies[category.key] = { allowed: category.owner_allowed, allow_title: category.allow_title };
   }
 }
@@ -213,17 +213,18 @@ onMounted(async () => {
     <section v-if="notifications" class="card mb-16">
       <div class="section-head">
         <div><p class="eyebrow">我的通知</p><h2>这个空间想收到什么</h2></div>
-        <RouterLink to="/account" class="small link">微信连接与免打扰</RouterLink>
+        <RouterLink to="/account" class="small link">渠道绑定与免打扰</RouterLink>
       </div>
-      <p class="small muted">默认全部关闭。微信未连接时先保存选择，连接后生效。通知不含日记、复盘、偏好、指导正文或计划边界。</p>
-      <div class="notify-list mt-12">
+      <p class="small muted">默认全部关闭。未绑定时先保存选择，连接后生效。通知不含日记、复盘、偏好、指导正文或计划边界。</p>
+      <div v-for="(name, channel) in pushNames" :key="channel" class="notify-list mt-12">
+        <h3>{{ name }}</h3>
         <div v-for="category in notifications.categories" :key="category.key" class="notify-row">
           <label class="inline-check">
-            <input v-model="prefs[category.key].enabled" type="checkbox" :disabled="!category.owner_allowed" />
+            <input v-model="prefs[channel][category.key].enabled" type="checkbox" :disabled="!category.owner_allowed" />
             <span><strong>{{ category.label }}</strong><small class="small muted">{{ category.description }}</small></span>
           </label>
-          <label v-if="category.allow_title" class="small inline-check">
-            <input v-model="prefs[category.key].include_title" type="checkbox" :disabled="!prefs[category.key].enabled" /> 允许显示计划标题
+          <label v-if="category.allow_title && category.key.startsWith('plan_')" class="small inline-check">
+            <input v-model="prefs[channel][category.key].include_title" type="checkbox" :disabled="!prefs[channel][category.key].enabled" /> 允许显示计划标题
           </label>
           <span v-if="!category.owner_allowed" class="tag tag-muted">空间已关闭此类</span>
         </div>

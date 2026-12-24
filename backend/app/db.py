@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -358,20 +358,31 @@ CREATE TABLE IF NOT EXISTS play_guides (
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS wechat_bindings (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    openid_enc TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1,
-    bound_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS push_config (
+    channel TEXT PRIMARY KEY,
+    mode TEXT NOT NULL,
+    credentials_enc TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS wechat_oauth_states (
-    state_hash TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS push_bindings (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    used_at TEXT
+    channel TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    target_enc TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY(user_id, channel)
+);
+
+CREATE TABLE IF NOT EXISTS push_requests (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    state_hash TEXT UNIQUE NOT NULL,
+    expires INTEGER NOT NULL,
+    target_enc TEXT,
+    code_hash TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(user_id, channel)
 );
 
 CREATE TABLE IF NOT EXISTS space_push_policies (
@@ -385,13 +396,14 @@ CREATE TABLE IF NOT EXISTS space_push_policies (
 );
 
 CREATE TABLE IF NOT EXISTS user_push_preferences (
+    channel TEXT NOT NULL,
     space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     category TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 0,
     include_title INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
-    PRIMARY KEY (space_id, user_id, category)
+    PRIMARY KEY (space_id, user_id, category, channel)
 );
 
 CREATE TABLE IF NOT EXISTS notification_settings (
@@ -405,6 +417,7 @@ CREATE TABLE IF NOT EXISTS notification_settings (
 CREATE TABLE IF NOT EXISTS notification_outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     dedupe_key TEXT NOT NULL UNIQUE,
+    channel TEXT NOT NULL,
     space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     event_type TEXT NOT NULL,
@@ -457,7 +470,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 
 
 def init_db(db_path: str | Path) -> None:
-    """Create a fresh v4 database or migrate a legacy single-space database.
+    """Create a fresh v5 database or migrate a legacy single-space database.
 
     Migration is intentionally performed by ``migrations.migrate`` so that a
     partial upgrade never leaves the application serving a half-changed schema.

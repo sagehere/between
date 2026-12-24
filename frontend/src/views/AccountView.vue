@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
-import { errorMessage, get, post, put } from "../api";
+import { useRouter } from "vue-router";
+import { pushNames, errorMessage, get, post, put } from "../api";
 import { logout, refreshMe, store, toast } from "../store";
 import Icon from "../components/Icon.vue";
 
 const router = useRouter();
-const route = useRoute();
 const spaceName = ref("");
 const capacity = ref(3);
 const inviteCode = ref("");
@@ -59,31 +58,28 @@ async function acceptCode() {
   }
 }
 
-async function bindWechat() {
-  try {
-    const data = await post("/api/push/wechat/bind");
-    window.location.href = data.authorize_url;
-  } catch (e: any) {
-    toast(errorMessage(e), "error");
-  }
-}
+const links = reactive<Record<string, string>>({});
+const codes = reactive<Record<string, string>>({});
+const pending = ref(false);
 
-async function unbindWechat() {
+async function handlePush(channel: string, action: string) {
+  if (action === "unbind" && !window.confirm("解除绑定并取消此渠道的待发通知？")) return;
+  pending.value = true;
   try {
-    await post("/api/push/wechat/unbind");
-    await loadPush();
-    toast("已解除微信绑定", "success");
+    const result = await post("/api/push/" + channel + "/" + action,
+      action === "verify" ? { code: codes[channel] } : {});
+    if (action === "bind") {
+      links[channel] = result.url;
+      codes[channel] = "";
+    } else {
+      links[channel] = codes[channel] = "";
+      push.value = await get("/api/push/status");
+      toast(action === "test" ? "测试消息已提交，请查看是否收到" : "渠道设置已更新", "success");
+    }
   } catch (e: any) {
     toast(errorMessage(e), "error");
-  }
-}
-
-async function testWechat() {
-  try {
-    await post("/api/push/wechat/test");
-    toast("测试消息已发送，请查看微信", "success");
-  } catch (e: any) {
-    toast(errorMessage(e), "error");
+  } finally {
+    pending.value = false;
   }
 }
 
@@ -104,10 +100,6 @@ async function signOut() {
 onMounted(async () => {
   await refreshMe();
   await loadPush();
-  if (route.query.wechat) {
-    const map: Record<string, string> = { bound: "微信已连接", invalid: "授权链接已失效，请重新连接", error: "微信授权失败，请重试", cancelled: "已取消授权" };
-    toast(map[String(route.query.wechat)] || "微信授权未完成", route.query.wechat === "bound" ? "success" : "error");
-  }
 });
 </script>
 
@@ -153,15 +145,38 @@ onMounted(async () => {
 
     <section class="card mt-16">
       <div class="section-head">
-        <div><p class="eyebrow"><Icon name="shield" :size="13" /> 微信通知</p><h2>连接你的微信</h2></div>
-        <span class="tag" :class="push?.bound ? 'tag-green' : 'tag-muted'">{{ push?.bound ? "已连接" : "未连接" }}</span>
+        <h2>消息推送</h2>
       </div>
-      <p class="small muted">{{ push?.message || "正在读取微信连接状态…" }} 推送默认关闭；请在进入空间后的「通知设置」里按类别选择。</p>
-      <div v-if="push?.configured" class="button-row mt-12">
-        <button v-if="!push.bound" class="btn btn-primary btn-sm" @click="bindWechat">连接微信</button>
-        <button v-else class="btn btn-ghost btn-sm" @click="testWechat">发送测试</button>
-        <button v-if="push.bound" class="btn btn-ghost btn-sm" @click="unbindWechat">解除绑定</button>
-      </div>
+      <p class="small muted">绑定后，请在各空间的「我的通知」中选择通知类别。两个渠道可以同时开启。</p>
+      <template v-if="push">
+        <div v-for="(name, channel) in pushNames" :key="channel" class="card-soft mt-12 push-item">
+          <div class="section-head">
+            <h3>{{ name }}</h3>
+            <span class="tag" :class="push.channels[channel].enabled ? 'tag-green' : 'tag-muted'">
+              {{ !push.channels[channel].configured ? "管理员未启用" : !push.channels[channel].bound ? "未绑定" : push.channels[channel].enabled ? "已开启" : "已暂停" }}
+            </span>
+          </div>
+          <fieldset v-if="push.channels[channel].configured" :disabled="pending">
+            <div v-if="push.channels[channel].bound" class="button-row">
+              <button class="btn btn-primary btn-sm" @click="handlePush(channel, push.channels[channel].enabled ? 'disable' : 'enable')">{{ push.channels[channel].enabled ? "暂停推送" : "开启推送" }}</button>
+              <button class="btn btn-ghost btn-sm" @click="handlePush(channel, 'test')">发送测试</button>
+              <button class="btn btn-ghost btn-sm" @click="handlePush(channel, 'unbind')">解除绑定</button>
+            </div>
+            <template v-else>
+              <button class="btn btn-primary btn-sm" @click="handlePush(channel, 'bind')">{{ links[channel] ? "重新申请" : "绑定 " + name }}</button>
+              <div v-if="links[channel]" class="mt-12">
+                <img v-if="channel === 'pushplus'" :src="links[channel]" width="180" alt="微信扫码添加 PushPlus 好友" />
+                <a v-else :href="links[channel]" class="link" target="_blank" rel="noopener noreferrer">打开 Telegram 并点击「开始」</a>
+                <p class="small">{{ channel === 'pushplus' ? '用微信扫码添加好友。' : '' }}请在 10 分钟内输入收到的验证码，请勿分享绑定链接或二维码。</p>
+                <div class="button-row">
+                  <input v-model.trim="codes[channel]" :aria-label="name + ' 验证码'" inputmode="numeric" maxlength="6" placeholder="6 位验证码" />
+                  <button class="btn btn-primary btn-sm" :disabled="codes[channel]?.length !== 6" @click="handlePush(channel, 'verify')">确认绑定</button>
+                </div>
+              </div>
+            </template>
+          </fieldset>
+        </div>
+      </template>
       <div class="quiet-row mt-12">
         <label class="inline-check"><input v-model="quiet.quiet_enabled" type="checkbox" /> 免打扰</label>
         <input v-model="quiet.quiet_start" aria-label="开始时间" placeholder="22:00" :disabled="!quiet.quiet_enabled" />
@@ -189,4 +204,10 @@ onMounted(async () => {
 .quiet-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .quiet-row input { width: 74px; padding: 6px; text-align: center; }
 .inline-check { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+</style>
+
+<style scoped>
+.push-item { padding: 16px; }
+.push-item fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+.push-item input { max-width: 10em; }
 </style>

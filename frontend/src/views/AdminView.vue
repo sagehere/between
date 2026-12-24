@@ -5,7 +5,9 @@ import { toast } from "../store";
 import Icon from "../components/Icon.vue";
 
 type Kind = "lessons" | "topics" | "creatives" | "templates";
-type MainTab = "content" | "candidates" | "library";
+import PushAdmin from "../components/PushAdmin.vue";
+
+type MainTab = "push" | "content" | "candidates" | "library";
 
 const kinds: { key: Kind; label: string; singular: string; icon: string }[] = [
   { key: "lessons", label: "课程", singular: "课程", icon: "book" },
@@ -511,7 +513,9 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
           <span v-if="pendingCount" class="pending-dot">{{ pendingCount }}</span>
         </button>
         <button type="button" class="chip" :class="{ active: mainTab === 'library' }" @click="switchMain('library')"><Icon name="upload" :size="15" /> 导入 / 导出</button>
+        <button type="button" class="chip" :class="{ active: mainTab === 'push' }" @click="switchMain('push')">推送配置</button>
       </div>
+      <PushAdmin v-if="mainTab === 'push'" />
 
       <!-- ============ content ============ -->
       <section v-if="mainTab === 'content'" class="admin-panel">

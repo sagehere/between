@@ -256,6 +256,14 @@ def migrate(db_path: str | Path) -> None:
         else:
             conn.executescript(SCHEMA)
 
+        if "channel" not in _columns(conn, "user_push_preferences"):
+            conn.execute("ALTER TABLE user_push_preferences RENAME TO legacy_push_preferences")
+            conn.executescript(SCHEMA)
+        _add_column(conn, "notification_outbox", "channel TEXT NOT NULL DEFAULT 'legacy'", "channel")
+        if version < 5:
+            conn.execute("UPDATE notification_outbox SET status='cancelled', title_enc='' "
+                         "WHERE channel='legacy' AND status IN ('pending','sending')")
+            conn.commit()
         conn.executescript(INDEXES)
         violations = conn.execute("PRAGMA foreign_key_check").fetchall()
         if violations:

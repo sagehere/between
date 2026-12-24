@@ -410,47 +410,68 @@ def test_high_risk_guide_has_no_steps_and_failure_does_not_save():
     raw.close()
 
 
-def test_wechat_push_scope_binding_and_retraction():
-    calls = []
-    bodies = []
+def test_dual_push_scope_binding_and_retraction():
+    from app import channels
+    from app.crypto import Cipher
+    calls, bodies, updates = [], [], []
+    state = {}
+    throttle = False
 
     def handler(request):
         calls.append(str(request.url))
-        if "/sns/oauth2/access_token" in str(request.url):
-            return httpx.Response(200, json={"openid": "openid-bob"})
-        if "/cgi-bin/token" in str(request.url):
-            return httpx.Response(200, json={"access_token": "token-1", "expires_in": 7200})
-        if "/message/template/send" in str(request.url):
-            bodies.append(json.loads(request.content))
-            return httpx.Response(200, json={"errcode": 0, "errmsg": "ok"})
-        return httpx.Response(404, json={})
+        method = request.url.path.split("/")[-1]
+        if method == "getAccessKey":
+            return httpx.Response(200, json={"code": 200, "data": {"accessKey": "test", "expiresIn": 7200}})
+        if method == "getQrCode":
+            state["qrCode"] = request.url.params["content"]
+            return httpx.Response(200, json={"code": 200, "data": {"qrCodeImgUrl": "https://mp.weixin.qq.com/test"}})
+        if method == "getMe":
+            return httpx.Response(200, json={"ok": True, "result": {"username": "testbot"}})
+        if method == "getUpdates":
+            return httpx.Response(200, json={"ok": True, "result": updates})
+        bodies.append(json.loads(request.content))
+        if method == "sendMessage":
+            if throttle:
+                return httpx.Response(429, json={"error_code": 429, "parameters": {"retry_after": 90}})
+            return httpx.Response(200, json={"ok": True, "result": {}})
+        assert method == "send" and bodies[-1]["to"] == "bob"
+        return httpx.Response(200, json={"code": 200})
 
-    env = Env(
-        "push", wechat_app_id="wxapp", wechat_app_secret="secret",
-        wechat_template_id="tpl", wechat_redirect_uri="http://local.test/api/push/wechat/callback",
-        public_base_url="http://local.test", wechat_transport=httpx.MockTransport(handler),
-    )
+    env = Env("push", pushplus_token="env", pushplus_secret="secret", telegram_token="123:test",
+              public_base_url="https://local.test", push_transport=httpx.MockTransport(handler))
     couple = setup_couple(env)
     a, b = couple["a"], couple["b"]
     sid = _sid(a)
-    before = len(calls)
-    bind = b.post("/api/push/wechat/bind")
-    assert bind.status_code == 200, bind.text
-    # OAuth state is taken from the redirect URL and is single use.
-    state = bind.json()["authorize_url"].split("state=")[1].split("#")[0]
-    # A different browser without Bob's login session cannot consume Bob's state.
-    assert env.client().get("/api/push/wechat/callback", params={"state": state, "code": "code-1"}, follow_redirects=False).headers["location"].endswith("wechat=invalid")
-    callback = b.get("/api/push/wechat/callback", params={"state": state, "code": "code-1"}, follow_redirects=False)
-    assert callback.status_code == 302 and "wechat=bound" in callback.headers["location"]
-    assert b.get("/api/push/wechat/callback", params={"state": state, "code": "code-1"}, follow_redirects=False).headers["location"].endswith("wechat=invalid")
-    assert b.get("/api/push/status").json()["bound"] is True
+    url = "/api/push/admin/pushplus"
+    assert b.put(url, json={"mode": "off"}).status_code == 403
+    assert not a.put(url, json={"mode": "off"}).json()["pushplus"]["configured"]
+    assert a.put(url, json={"mode": "env"}).json()["pushplus"]["configured"]
+    result = a.put(url, json={"mode": "admin", "token": "override", "secret": "secret"})
+    assert result.json()["pushplus"]["mode"] == "admin" and "override" not in result.text
+    assert b.post("/api/push/pushplus/bind").status_code == 200
+    callback = {"event": "add_friend", "friendInfo": {"token": "bob"}, **state}
+    for _ in range(2):
+        assert env.client().post("/api/push/pushplus/callback", json=callback).status_code == 200
+    assert len(bodies) == 1 and bodies[0]["token"] == "override"
+    code = bodies[0]["content"][:6]
+    verify = "/api/push/pushplus/verify"
+    assert a.post(verify, json={"code": code}).status_code == 409
+    assert b.post(verify, json={"code": code}).status_code == 200
+    assert b.post(verify, json={"code": code}).status_code == 409
+    link = b.post("/api/push/telegram/bind").json()["url"]
+    updates.append({"update_id": 42, "message": {"chat": {"type": "private", "id": 89},
+                    "text": "/start " + link.split("=")[1]}})
+    assert channels.poll(env.settings, Cipher(env.encryption_key), None, 0)[1] == 43
+    code = bodies[-1]["text"].splitlines()[1][:6]
+    assert b.post("/api/push/telegram/verify", json={"code": code}).status_code == 200
+    bodies.clear()
 
     # Member management is off by default; owner policy cannot force it on.
     choice = b.get(f"/api/spaces/{sid}/notifications").json()
-    assert all(not c["enabled"] for c in choice["categories"])
+    assert all(not c["enabled"] for c in choice["preferences"]["telegram"].values())
     assert b.put(f"/api/spaces/{sid}/notifications/policy", json={"policies": {}}).status_code == 403
     allowed = {c["key"]: {"enabled": True, "include_title": True} for c in choice["categories"]}
-    assert b.put(f"/api/spaces/{sid}/notifications/preferences", json={"preferences": allowed}).status_code == 200
+    assert b.put(f"/api/spaces/{sid}/notifications/preferences", json={"preferences": {"telegram": allowed, "pushplus": {"plan_action": {"enabled": True}}}}).status_code == 200
     # Owner disables plan-action pushes for the whole space.
     assert a.put(f"/api/spaces/{sid}/notifications/policy", json={"policies": {"plan_action": {"allowed": False, "allow_title": True}}}).status_code == 200
     create_plan(a, couple["alice"]["id"], couple["bob"]["id"], title="PRIVATE_TITLE")
@@ -465,18 +486,59 @@ def test_wechat_push_scope_binding_and_retraction():
     from app.push_service import dispatch_pending
 
     result = dispatch_pending(raw, env.settings, Cipher(env.encryption_key))
-    assert result["sent"] >= 1
-    raw.close()
-    body_calls = [c for c in calls[before:] if "/message/template/send" in c]
-    assert body_calls
-    assert any("PRIVATE_TITLE" in json.dumps(body, ensure_ascii=False) for body in bodies)
-    assert all("BOUNDARY" not in json.dumps(body, ensure_ascii=False) for body in bodies)
-    # Unbinding cancels unsent notifications and removes access to new ones.
-    before = len(calls)
+    assert result["sent"] == 2
+    assert len(bodies) == 2
+    assert "PRIVATE_TITLE" in next(x["text"] for x in bodies if "chat_id" in x)
+    assert "PRIVATE_TITLE" not in next(x["content"] for x in bodies if "to" in x)
+    assert "BOUNDARY" not in str(bodies)
+    bodies.clear()
+    throttle = True
+    create_plan(a, couple["alice"]["id"], couple["bob"]["id"], title="RETRY", scheduled_at=None)
+    assert dispatch_pending(raw, env.settings, Cipher(env.encryption_key))["sent"] == 1
+    assert [r[0] for r in raw.execute("SELECT channel FROM notification_outbox WHERE status='pending'")] == ["telegram"]
+    raw.execute("UPDATE notification_outbox SET next_attempt_at='' WHERE status='pending'")
+    raw.commit()
+    throttle = False
+    bodies.clear()
+    assert dispatch_pending(raw, env.settings, Cipher(env.encryption_key))["sent"] == 1
+    assert len(bodies) == 1 and bodies[0]["chat_id"] == "89"
+    bodies.clear()
     create_plan(a, couple["alice"]["id"], couple["bob"]["id"], title="AFTER_UNBIND", scheduled_at=None)
-    assert b.post("/api/push/wechat/unbind").status_code == 200
-    raw = sqlite3_connect(env)
+    assert b.post("/api/push/telegram/unbind").status_code == 200
     dispatch_pending(raw, env.settings, Cipher(env.encryption_key))
+    assert len(bodies) == 1 and bodies[0]["to"] == "bob"
     raw.close()
-    assert not [c for c in calls[before:] if "/message/template/send" in c]
-    assert b.get("/api/push/status").json()["bound"] is False
+
+
+def test_plan_reminder_rechecks_participants(env):
+    from datetime import timedelta
+    from app.channels import Config
+    from app.crypto import Cipher
+    from app.push_service import dispatch_pending, enqueue_due_reminders
+    from app.utc import now_iso, now_utc, to_iso
+
+    couple = setup_couple(env)
+    a = couple["a"]
+    sid = _sid(a)
+    bob = couple["bob"]["id"]
+    create_plan(a, couple["alice"]["id"], bob, scheduled_at=to_iso(now_utc() + timedelta(minutes=30)))
+    _, carol = _add_third(env, a, sid)
+    cipher = Cipher(env.encryption_key)
+    db = env.raw_db()
+    cfg = Config("telegram", "env", "123:test")
+    for uid in (bob, carol["id"]):
+        db.execute("INSERT INTO push_bindings VALUES (?, 'telegram', ?, ?, 1)",
+                   (uid, cfg.sender, cipher.encrypt_text(str(uid))))
+        db.execute("""INSERT INTO user_push_preferences(channel,space_id,user_id,category,enabled,updated_at)
+                      VALUES ('telegram',?,?,'plan_reminder',1,?)""", (sid, uid, now_iso()))
+    db.commit()
+    def unexpected(_):
+        raise AssertionError("removed participant must not be notified")
+    settings = env.settings.with_changes(telegram_token=cfg.token, push_transport=httpx.MockTransport(unexpected))
+    assert enqueue_due_reminders(db, cipher, settings) == 1
+    assert enqueue_due_reminders(db, cipher, settings) == 0
+    assert db.execute("SELECT user_id FROM notification_outbox").fetchone()[0] == bob
+    db.execute("UPDATE plan_participants SET left_at=? WHERE user_id=?", (now_iso(), bob))
+    db.commit()
+    assert dispatch_pending(db, settings, cipher)["cancelled"] == 1
+    db.close()
