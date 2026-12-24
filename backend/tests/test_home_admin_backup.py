@@ -185,11 +185,10 @@ def test_admin_content_crud_export_import_and_privacy(env, couple):
     assert all(item["id"] != new_id for item in b.get("/api/lessons").json()["items"])
     assert b.get(f"/api/lessons/{new_id}").status_code == 404
     assert any(item["id"] == new_id for item in a.get("/api/admin/content/lessons").json()["items"])
-    # Built-in content can be hidden but not deleted; custom content can be deleted.
+    # Built-in content can be hidden and shown; custom content can be deleted.
     r = a.patch("/api/admin/content/lessons/L01/visibility", json={"is_published": False})
     assert r.status_code == 200
     assert len(b.get("/api/lessons").json()["items"]) == 31
-    assert a.delete("/api/admin/content/lessons/L01").status_code == 409
     assert a.patch("/api/admin/content/lessons/L01/visibility", json={"is_published": True}).status_code == 200
     assert len(b.get("/api/lessons").json()["items"]) == 32  # custom lesson is still hidden
     assert a.delete(f"/api/admin/content/lessons/{new_id}").status_code == 200
@@ -308,6 +307,7 @@ def test_encrypted_backup_restore_roundtrip(env, couple):
     plan = create_plan(a, alice["id"], bob["id"], title="BACKUP_PLAN_TITLE_一起看月亮")
     ready_plan(a, b, plan["id"])
 
+    assert a.delete("/api/admin/content/lessons/L01").is_success
     out_dir = env.base / "backups"
     backup_file = create_backup(env.settings.db_path, env.backup_key, out_dir)
     assert backup_file.exists() and backup_file.stat().st_size > 1000
@@ -337,6 +337,7 @@ def test_encrypted_backup_restore_roundtrip(env, couple):
     client = TestClient(restored_app)
     r = client.post("/api/auth/login", json={"username": "alice", "password": ALICE_PASSWORD})
     assert r.status_code == 200, r.text
+    assert client.get("/api/lessons/L01").status_code == 404
     restored_diary = client.get("/api/diary").json()["items"]
     assert len(restored_diary) == 1 and restored_diary[0]["content"] == secret
     assert restored_diary[0]["title"] == "BACKUP_PRIVATE_TITLE"
@@ -358,3 +359,29 @@ def test_backup_requires_separate_key(env, monkeypatch):
     monkeypatch.setenv("APP_ENCRYPTION_KEY", env.encryption_key)
     assert main(["create", "--db", str(env.settings.db_path), "--out", str(env.base)]) == 2
     assert not list(env.base.glob("*.enc"))
+
+
+def test_public_batch_lifecycle(env, couple):
+    from app.db import connect
+    from app.seed import seed_all
+    a, b = couple["a"], couple["b"]
+    old = a.get("/api/admin/export").json()
+    for kind in ("lessons", "topics", "creatives", "templates"):
+        url = "/api/admin/content/" + kind
+        first = next(i for i in a.get(url).json()["items"] if i["is_builtin"] and i["is_published"])
+        key = first["id"]
+        payload = {"ids":[key], "action":"delete"}
+        assert b.post(url+"/batch", json=payload).status_code == 403
+        assert a.post(url+"/batch", json=dict(payload, ids=[key, "missing"])).status_code == 404
+        for action in ("hide","show","delete"):
+            assert a.post(url+"/batch", json=dict(payload, action=action)).is_success
+        assert a.patch(f"{url}/{key}/visibility", json={"is_published":True}).status_code == 404
+        assert key not in [i["id"] for i in a.get(url).json()["items"]]
+    assert a.post("/api/admin/import", json={"mode":"replace", "data":old}).status_code == 422
+    exported = a.get("/api/admin/export").json()
+    assert a.post("/api/admin/import", json={"mode":"replace", "data":exported}).is_success
+    db = connect(env.settings.db_path)
+    seed_all(db, force_refresh=True)
+    for table in ("lessons","topics","creatives","review_templates"):
+        assert db.execute(f"SELECT count(*) FROM {table} WHERE deleted_at IS NOT NULL AND is_published=0").fetchone()[0] == 1
+    db.close()

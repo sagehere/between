@@ -163,7 +163,7 @@ def exploration_map(
             "SELECT lesson_id FROM lesson_progress WHERE user_id = ? AND status = 'completed'", (uid,)
         ).fetchall()
     }
-    lesson_titles = {r["id"]: r["title"] for r in db.execute("SELECT id, title FROM lessons").fetchall()}
+    lesson_titles = {r["id"]: r["title"] for r in db.execute("SELECT id, title FROM lessons WHERE deleted_at IS NULL").fetchall()}
     ended_topics = {
         r["topic_id"]
         for r in db.execute(

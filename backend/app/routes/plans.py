@@ -129,7 +129,7 @@ def _parse_roles(raw_roles: dict[str, str], ids: list[int]) -> dict[int, str]:
 
 
 def _validate_plan_body(
-    db: sqlite3.Connection, body: PlanBody, members: list[sqlite3.Row], space_id: int
+    db: sqlite3.Connection, body: PlanBody, members: list[sqlite3.Row], space_id: int, previous: dict | None = None
 ) -> dict:
     title = (body.title or "").strip()
     if not title or len(title) > 100:
@@ -150,7 +150,7 @@ def _validate_plan_body(
     if len(checklist) > 30:
         raise HTTPException(status_code=422, detail="准备清单最多 30 项")
     topic_id = body.topic_id or None
-    if topic_id is not None:
+    if topic_id is not None and (not previous or previous["topic_id"] != topic_id):
         row = get_visible_topic(db, space_id, topic_id)
         if row is None:
             raise HTTPException(status_code=422, detail="所选主题不存在或已隐藏")
@@ -168,6 +168,8 @@ def _validate_plan_body(
         title_text = (act.title or "").strip()
         if cid:
             row = get_visible_creative(db, space_id, cid)
+            if row is None and previous:
+                row = next((a for a in previous["activities"] if a.get("creative_id") == cid), None)
             if row is None:
                 raise HTTPException(status_code=422, detail="所选创意不存在或已隐藏")
             if cid in seen_creative:
@@ -320,8 +322,8 @@ def update_plan(
     members = _select_participants(
         db, user, body.participant_ids, default_ids=old_participant_ids
     )
-    data = _validate_plan_body(db, body, members, user["space_id"])
     old_snapshot = plan_snapshot(db, cipher, plan)
+    data = _validate_plan_body(db, body, members, user["space_id"], old_snapshot)
     old_roles = get_roles(db, plan_id)
     new_snapshot = {
         "title": data["title"], "description": data["description"], "boundaries": data["boundaries"],
@@ -773,6 +775,8 @@ def save_review(
         raise HTTPException(status_code=409, detail="这份复盘已经选定模板，不能更换")
     ts = now_iso()
     if existing is None:
+        if not template["is_published"]:
+            raise HTTPException(409, "该复盘模板已下架")
         cur = db.execute(
             "INSERT INTO reviews(plan_id, user_id, template_id, status, created_at, updated_at) VALUES (?,?,?,'draft',?,?)",
             (plan_id, user["id"], body.template_id, ts, ts),

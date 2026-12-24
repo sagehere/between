@@ -217,6 +217,10 @@ def join(
         )
         user_id = int(cur.lastrowid)
         space_id, _ = redeem_invitation(db, token, user_id)
+        from ..push_service import enqueue_event
+        enqueue_event(db, request.app.state.cipher, space_id=space_id, event_type="member_joined",
+                      category="membership", actor_id=user_id, resource_type="settings",
+                      dedupe_key=f"member_joined:{user_id}:{space_id}")
         db.commit()
     except sqlite3.IntegrityError:
         db.rollback()

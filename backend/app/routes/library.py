@@ -94,7 +94,7 @@ def library_overview(
             FROM {kind} x
             LEFT JOIN space_content_hides h
               ON h.space_id = ? AND h.kind = ? AND h.item_id = x.id
-            WHERE x.space_id IS NULL OR x.space_id = ?
+            WHERE x.deleted_at IS NULL AND (x.space_id IS NULL OR x.space_id = ?)
             ORDER BY (x.space_id IS NOT NULL), x.sort_order, x.id
             """,
             (space_id, "topic" if kind == "topics" else "creative", space_id),
@@ -108,7 +108,7 @@ def library_overview(
 def _owned_row(
     db: sqlite3.Connection, kind: str, item_id: str, space_id: int
 ) -> sqlite3.Row:
-    row = db.execute(f"SELECT * FROM {kind} WHERE id = ?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT * FROM {kind} WHERE deleted_at IS NULL AND id = ?", (item_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="内容不存在")
     if not _is_owner_of_item(row, space_id):
@@ -134,7 +134,7 @@ def edit_library_item(
     except ContentError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
-    row = db.execute(f"SELECT * FROM {kind} WHERE id = ?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT * FROM {kind} WHERE deleted_at IS NULL AND id = ?", (item_id,)).fetchone()
     return _item_view(kind, row, False, int(user["space_id"]))
 
 
@@ -148,7 +148,7 @@ def set_library_visibility(
 ) -> dict:
     kind = _kind(kind)
     space_id = int(user["space_id"])
-    row = db.execute(f"SELECT * FROM {kind} WHERE id = ?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT * FROM {kind} WHERE deleted_at IS NULL AND id = ?", (item_id,)).fetchone()
     if row is None or (row["space_id"] is not None and int(row["space_id"]) != space_id):
         raise HTTPException(status_code=404, detail="内容不存在")
     if row["archived_at"]:
@@ -173,7 +173,7 @@ def set_library_visibility(
             (1 if body.visible else 0, now_iso(), item_id),
         )
     db.commit()
-    row = db.execute(f"SELECT * FROM {kind} WHERE id = ?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT * FROM {kind} WHERE deleted_at IS NULL AND id = ?", (item_id,)).fetchone()
     hidden = db.execute(
         "SELECT 1 FROM space_content_hides WHERE space_id = ? AND kind = ? AND item_id = ?",
         (space_id, hide_kind, item_id),
@@ -196,7 +196,7 @@ def bulk_library_action(
     changed = 0
     try:
         for item_id in list(dict.fromkeys(body.ids)):
-            row = db.execute(f"SELECT * FROM {kind} WHERE id = ?", (item_id,)).fetchone()
+            row = db.execute(f"SELECT * FROM {kind} WHERE deleted_at IS NULL AND id = ?", (item_id,)).fetchone()
             if row is None or (row["space_id"] is not None and int(row["space_id"]) != space_id):
                 continue
             owned = row["space_id"] is not None
@@ -302,7 +302,7 @@ def _resolve_topic_refs(
         if row is None:
             raise ContentError(f"关联主题不存在：{ref}")
         exists = db.execute(
-            "SELECT 1 FROM topics WHERE id = ? AND (space_id IS NULL OR space_id = ?)",
+            "SELECT 1 FROM topics WHERE deleted_at IS NULL AND id = ? AND (space_id IS NULL OR space_id = ?)",
             (target, space_id),
         ).fetchone()
         if exists is None:
@@ -315,7 +315,7 @@ def _validate_scoped_references(
     db: sqlite3.Connection, kind: str, data: dict, space_id: int, keys: dict[str, str] | None = None
 ) -> None:
     if kind == "topics":
-        known = {r["id"] for r in db.execute("SELECT id FROM lessons").fetchall()}
+        known = {r["id"] for r in db.execute("SELECT id FROM lessons WHERE deleted_at IS NULL").fetchall()}
         missing = [lid for lid in data["lesson_ids"] if lid not in known]
         if missing:
             raise ContentError("关联课程不存在：" + "、".join(missing))
@@ -338,7 +338,7 @@ def _prepare_import(
             existing_row = None
             if item_id:
                 existing_row = db.execute(
-                    f"SELECT * FROM {kind} WHERE id = ?", (item_id,)
+                    f"SELECT * FROM {kind} WHERE deleted_at IS NULL AND id = ?", (item_id,)
                 ).fetchone()
                 if existing_row is None:
                     raise ContentError("ID 不存在；新条目请留空 id")

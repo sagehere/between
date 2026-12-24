@@ -425,15 +425,18 @@ def validate_references(
     data: dict,
     incoming_ids: set[str] | None = None,
     only_incoming: bool = False,
+    previous: dict | None = None,
 ) -> None:
     incoming = incoming_ids or set()
     if kind == "topics":
-        existing = (set() if only_incoming else {r["id"] for r in db.execute("SELECT id FROM lessons").fetchall()}) | incoming
+        existing = (set() if only_incoming else {r["id"] for r in db.execute("SELECT id FROM lessons WHERE deleted_at IS NULL").fetchall()}) | incoming
+        existing.update((previous or {}).get("lesson_ids", []))
         missing = [lid for lid in data["lesson_ids"] if lid not in existing]
         if missing:
             raise ContentError(f"课程引用不存在：{', '.join(missing)}")
     if kind == "creatives":
-        existing = (set() if only_incoming else {r["id"] for r in db.execute("SELECT id FROM topics WHERE space_id IS NULL").fetchall()}) | incoming
+        existing = (set() if only_incoming else {r["id"] for r in db.execute("SELECT id FROM topics WHERE space_id IS NULL AND deleted_at IS NULL").fetchall()}) | incoming
+        existing.update((previous or {}).get("topic_ids", []))
         missing = [tid for tid in data["topic_ids"] if tid not in existing]
         if missing:
             raise ContentError(f"主题引用不存在：{', '.join(missing)}")
@@ -469,14 +472,22 @@ def export_library(db: sqlite3.Connection) -> dict:
     }
     table_kind = {"lessons": "lessons", "topics": "topics", "creatives": "creatives", "review_templates": "templates"}
     for table, kind in table_kind.items():
-        where = " WHERE space_id IS NULL" if table in ("topics", "creatives") else ""
+        where = " WHERE deleted_at IS NULL" + (" AND space_id IS NULL" if table in ("topics", "creatives") else "")
         rows = db.execute(f"SELECT * FROM {table}{where} ORDER BY sort_order, id").fetchall()
         for row in rows:
             item = editable_content(kind, row)
             item["id"] = row["id"]
             item["sort_order"] = row["sort_order"]
             item["is_builtin"] = bool(row["is_builtin"])
+            if kind == "topics":
+                item["lesson_ids"] = [v for v in item["lesson_ids"] if v in exported_lessons]
+            if kind == "creatives":
+                item["topic_ids"] = [v for v in item["topic_ids"] if v in exported_topics]
             result[table].append(item)
+        if kind == "lessons":
+            exported_lessons = {i["id"] for i in result[table]}
+        if kind == "topics":
+            exported_topics = {i["id"] for i in result[table]}
     result["counts"] = {key: len(result[key]) for key in table_kind}
     return result
 
@@ -514,6 +525,8 @@ def import_library(db: sqlite3.Connection, payload: dict, mode: str, actor_name:
             reference_ids = {item_id for item_id, _ in incoming["topics"]}
         for item_id, raw in incoming[kind]:
             existing_row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
+            if existing_row and existing_row["deleted_at"]:
+                raise ContentError(f"条目 {item_id} 已删除，不能重新导入")
             if existing_row and kind in ("topics", "creatives") and existing_row["space_id"] is not None:
                 raise ContentError("该 ID 属于空间自定义内容，不能在全局库中覆盖")
             existing = editable_content(kind, existing_row) if existing_row else None
@@ -525,6 +538,13 @@ def import_library(db: sqlite3.Connection, payload: dict, mode: str, actor_name:
                 reference_ids if kind in ("topics", "creatives") else None,
                 only_incoming=(mode == "replace" and kind in ("topics", "creatives")),
             )
+            if existing_row and kind == "creatives":
+                # Keep refusal filters even when the referenced topic was removed from the export.
+                for tid in existing["topic_ids"]:
+                    if tid not in data["topic_ids"] and db.execute(
+                        "SELECT 1 FROM topics WHERE id=? AND deleted_at IS NOT NULL", (tid,)
+                    ).fetchone():
+                        data["topic_ids"].append(tid)
             validated[kind].append((item_id, data, raw))
 
     ts = now_iso()
@@ -532,9 +552,9 @@ def import_library(db: sqlite3.Connection, payload: dict, mode: str, actor_name:
         if mode == "replace":
             for table in ("review_templates", "creatives", "topics", "lessons"):
                 if table in ("creatives", "topics"):
-                    db.execute(f"DELETE FROM {table} WHERE space_id IS NULL")
+                    db.execute(f"DELETE FROM {table} WHERE space_id IS NULL AND deleted_at IS NULL")
                 else:
-                    db.execute(f"DELETE FROM {table}")
+                    db.execute(f"DELETE FROM {table} WHERE deleted_at IS NULL")
         counts = {}
         # Insert order: lessons, topics, creatives, templates
         for kind in ("lessons", "topics", "creatives", "templates"):

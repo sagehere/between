@@ -205,7 +205,7 @@ def seed_all(conn: sqlite3.Connection, *, force_refresh: bool = False) -> None:
                     reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at,
                     level = excluded.level, duration_min = excluded.duration_min,
                     sort_order = excluded.sort_order, updated_at = excluded.updated_at
-                WHERE lessons.is_builtin = 1
+                WHERE lessons.is_builtin = 1 AND lessons.deleted_at IS NULL
                 """,
                 values,
             )
@@ -251,7 +251,7 @@ def seed_all(conn: sqlite3.Connection, *, force_refresh: bool = False) -> None:
                     caution = excluded.caution, discussion = excluded.discussion,
                     lesson_ids = excluded.lesson_ids, sort_order = excluded.sort_order,
                     updated_at = excluded.updated_at
-                WHERE topics.is_builtin = 1
+                WHERE topics.is_builtin = 1 AND topics.deleted_at IS NULL
                 """,
                 values,
             )
@@ -297,7 +297,7 @@ def seed_all(conn: sqlite3.Connection, *, force_refresh: bool = False) -> None:
                     intensity = excluded.intensity, caution = excluded.caution,
                     tags = excluded.tags, sort_order = excluded.sort_order,
                     updated_at = excluded.updated_at
-                WHERE creatives.is_builtin = 1
+                WHERE creatives.is_builtin = 1 AND creatives.deleted_at IS NULL
                 """,
                 values,
             )
@@ -334,7 +334,7 @@ def seed_all(conn: sqlite3.Connection, *, force_refresh: bool = False) -> None:
                     name = excluded.name, description = excluded.description,
                     items = excluded.items, sort_order = excluded.sort_order,
                     updated_at = excluded.updated_at
-                WHERE review_templates.is_builtin = 1
+                WHERE review_templates.is_builtin = 1 AND review_templates.deleted_at IS NULL
                 """,
                 values,
             )

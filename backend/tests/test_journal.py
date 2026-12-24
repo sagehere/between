@@ -122,3 +122,28 @@ def test_legacy_backup_and_incomplete_archive(env,couple,monkeypatch):
     legacy = env.base/"old.enc"
     legacy.write_bytes(backup.LEGACY_MAGIC + Fernet(env.backup_key.encode()).encrypt(payload.getvalue()))
     assert restore_backup(legacy,env.backup_key,target)["manifest"]["version"]==1
+
+
+def test_inbox_read_scope_and_removed_content(couple):
+    a, b = couple["a"], couple["b"]
+    entry = a.post("/api/diary", json={"title":"日记","content":"共享文字"}).json()
+    sid = a.post(f"/api/diary/{entry['id']}/share", json={
+        "mode":"excerpt", "text":"共享文字", "discussion":True}).json()["id"]
+    path = f"/api/snapshots/{sid}/comments"
+    inbox = "/api/notifications/inbox"
+    for text in ("一","二","三"):
+        assert b.post(path, json={"text":text}).is_success
+    items = a.get(inbox).json()["items"]
+    mid = items[0]["id"]
+    assert b.put(f"{inbox}/{mid}/read").is_success
+    assert not a.get(inbox).json()["items"][0]["read"]
+    assert a.put(f"{inbox}/{mid}/read").json()["unread"] == len(items)-1
+    assert a.put(f"{inbox}/{mid}/read").json()["unread"] == len(items)-1
+    cid = b.get(path).json()["items"][0]["id"]
+    assert b.delete(f"{path}/{cid}").is_success
+    assert a.get(inbox).json()["unread"] == len(items)-2
+    assert b.post(path, json={"text":"新消息"}).is_success
+    assert a.put(f"{inbox}/{mid}/read?through=true").json()["unread"] == 1
+    assert a.delete(f"/api/snapshots/{sid}").is_success
+    assert a.get(inbox).json()["unread"] == 0
+    assert not any("snapshot=" in i["path"] for i in b.get(inbox).json()["items"])

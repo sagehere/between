@@ -188,7 +188,8 @@ onMounted(async () => {
         <input v-model="quiet.quiet_end" aria-label="结束时间" placeholder="08:00" :disabled="!quiet.quiet_enabled" />
         <button class="btn btn-ghost btn-sm" @click="saveQuiet">保存</button>
       </div>
-      <p class="small faint mt-8">免打扰按服务器时区 {{ push?.timezone || "（由服务器设置）" }} 处理。通知不含私密正文。</p>
+      <p v-if="push?.has_public_url === false" class="small muted">未配置站点访问地址，推送无法附带全文链接。请联系管理员配置 PUBLIC_BASE_URL。</p>
+      <p class="small faint mt-8">免打扰按服务器时区 {{ push?.timezone || "（由服务器设置）" }} 处理。共享文字是否外发取决于空间上限和个人渠道设置。已送达的内容无法保证撤回。</p>
     </details>
 
     <div class="button-row mt-16">

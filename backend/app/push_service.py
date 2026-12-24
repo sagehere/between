@@ -31,7 +31,7 @@ CATEGORIES: list[dict[str, str]] = [
     {
         "key": "shared_record",
         "label": "共同记录更新",
-        "description": "有人把日记片段主动分享到共同时间线。",
+        "description": "收到日记分享、评论或回复。",
     },
     {
         "key": "membership",
@@ -74,6 +74,7 @@ def space_policy(db: sqlite3.Connection, space_id: int) -> dict[str, dict]:
     }
     return {
         item["key"]: {
+            "detail": rows[item["key"]]["detail"] if item["key"] in rows else 0,
             "allowed": bool(rows[item["key"]]["allowed"]) if item["key"] in rows else True,
             "allow_title": bool(rows[item["key"]]["allow_title"]) if item["key"] in rows else False,
         }
@@ -89,18 +90,19 @@ def set_space_policy(
     for category in CATEGORY_KEYS:
         value = values.get(category) if category in values else current[category]
         value = value or {}
+        detail = value["detail"] if value.get("detail") is not None else current[category]["detail"]
         allowed = bool(value.get("allowed", True))
         allow_title = bool(value.get("allow_title", False)) and allowed
         db.execute(
             """
             INSERT INTO space_push_policies
-                (space_id, category, allowed, allow_title, updated_by, updated_at)
-            VALUES (?,?,?,?,?,?)
+                (space_id, category, allowed, allow_title, updated_by, updated_at, detail)
+            VALUES (?,?,?,?,?,?,?)
             ON CONFLICT(space_id, category) DO UPDATE SET
-                allowed = excluded.allowed, allow_title = excluded.allow_title,
+                allowed = excluded.allowed, allow_title = excluded.allow_title, detail=excluded.detail,
                 updated_by = excluded.updated_by, updated_at = excluded.updated_at
             """,
-            (space_id, category, 1 if allowed else 0, 1 if allow_title else 0, user_id, ts),
+            (space_id, category, 1 if allowed else 0, 1 if allow_title else 0, user_id, ts, detail),
         )
 
 
@@ -114,6 +116,7 @@ def user_preferences(db: sqlite3.Connection, space_id: int, user_id: int, channe
     }
     return {
         item["key"]: {
+            "detail": rows[item["key"]]["detail"] if item["key"] in rows else 0,
             "enabled": bool(rows[item["key"]]["enabled"]) if item["key"] in rows else False,
             "include_title": bool(rows[item["key"]]["include_title"]) if item["key"] in rows else False,
         }
@@ -129,6 +132,7 @@ def set_user_preferences(
     for category in CATEGORY_KEYS:
         value = values.get(category) if category in values else current[category]
         value = value or {}
+        detail = value["detail"] if value.get("detail") is not None else current[category]["detail"]
         enabled = bool(value.get("enabled", False))
         include_title = bool(value.get("include_title", False)) and enabled and category.startswith("plan_")
         if not enabled and current[category]["enabled"]:
@@ -138,13 +142,13 @@ def set_user_preferences(
         db.execute(
             """
             INSERT INTO user_push_preferences
-                (space_id, user_id, category, enabled, include_title, updated_at, channel)
-            VALUES (?,?,?,?,?,?,?)
+                (space_id, user_id, category, enabled, include_title, updated_at, channel, detail)
+            VALUES (?,?,?,?,?,?,?,?)
             ON CONFLICT(space_id, user_id, category, channel) DO UPDATE SET
-                enabled = excluded.enabled, include_title = excluded.include_title,
+                enabled = excluded.enabled, include_title = excluded.include_title, detail=excluded.detail,
                 updated_at = excluded.updated_at
             """,
-            (space_id, user_id, category, 1 if enabled else 0, 1 if include_title else 0, ts, channel),
+            (space_id, user_id, category, 1 if enabled else 0, 1 if include_title else 0, ts, channel, detail),
         )
 
 
@@ -192,13 +196,12 @@ def enqueue_event(
     resource_id: str = "",
     title: str = "",
     dedupe_key: str,
+    comment_id: int | None = None,
     recipients: list[int] | None = None,
 ) -> int:
     if category not in CATEGORY_KEYS:
         return 0
     policy = space_policy(db, space_id)[category]
-    if not policy["allowed"]:
-        return 0
     recipients = recipients if recipients is not None else [
         row["user_id"]
         for row in db.execute(
@@ -212,6 +215,12 @@ def enqueue_event(
         if actor_id is not None and int(user_id) == int(actor_id):
             continue
         if active_membership(db, space_id, int(user_id)) is None:
+            continue
+        db.execute("""INSERT OR IGNORE INTO inbox
+            (space_id,user_id,event_key,event_type,resource_type,resource_id,comment_id,created_at)
+            VALUES (?,?,?,?,?,?,?,?)""",
+            (space_id,user_id,dedupe_key,event_type,resource_type,resource_id,comment_id,now))
+        if not policy["allowed"]:
             continue
         prefs = db.execute(
             """SELECT p.* FROM user_push_preferences p JOIN push_bindings b USING(user_id, channel)
@@ -229,12 +238,12 @@ def enqueue_event(
                 """
                 INSERT OR IGNORE INTO notification_outbox
                     (channel, dedupe_key, space_id, user_id, event_type, category, resource_type, resource_id,
-                     title_enc, status, next_attempt_at, created_at)
-                VALUES (?,?,?,?,?,?,?,?,?, 'pending', ?, ?)
+                     title_enc, status, next_attempt_at, created_at, detail, comment_id)
+                VALUES (?,?,?,?,?,?,?,?,?, 'pending', ?, ?, ?, ?)
                 """,
                 (
                     channel, f"{dedupe_key}:{user_id}:{channel}", space_id, user_id, event_type, category,
-                    resource_type, resource_id, stored_title, now, now,
+                    resource_type, resource_id, stored_title, now, now, min(policy["detail"],pref["detail"]), comment_id,
                 ),
             )
             created += cur.rowcount
@@ -259,28 +268,42 @@ def notify_plan(
             (plan["id"],),
         ).fetchall()
     ]
+    event = db.execute("SELECT MAX(id) FROM plan_events WHERE plan_id=?", (plan["id"],)).fetchone()[0]
+
     return enqueue_event(
         db, cipher, space_id=int(plan["space_id"]), event_type=event_type,
         category=category, actor_id=actor_id, resource_type="plan",
         resource_id=plan["id"], title=title, recipients=participants,
-        dedupe_key=f"{event_type}:{plan['id']}:{plan['version']}{(':' + extra) if extra else ''}",
+        dedupe_key=f"{event_type}:{plan['id']}:{plan['version']}:{event}:{extra}",
     )
 
 
-def _link(settings: Settings, row: sqlite3.Row) -> str:
-    base = settings.public_base_url.rstrip("/")
+def notification_path(row: sqlite3.Row) -> str:
     space = row["space_id"]
     if row["event_type"] == "push_test":
-        return base + "/"
+        return "/"
     if row["resource_type"] == "plan":
-        return f"{base}/s/{space}/plans/{row['resource_id']}"
+        return f"/s/{space}/plans/{row['resource_id']}"
     if row["resource_type"] == "guide":
-        return f"{base}/s/{space}/guides"
+        return f"/s/{space}/guides"
     if row["resource_type"] == "settings":
-        return f"{base}/s/{space}/settings"
+        return f"/s/{space}/settings"
     if row["resource_type"] == "record":
-        return f"{base}/s/{space}/records?tab=timeline"
-    return f"{base}/s/{space}"
+        suffix = f"&comment={row['comment_id']}" if row['comment_id'] else ""
+        return f"/s/{space}/records?tab=timeline&snapshot={row['resource_id']}{suffix}"
+    return f"/s/{space}"
+
+
+def shared_body(db, cipher, row):
+    if row["comment_id"]:
+        source = db.execute("SELECT body FROM comments WHERE id=? AND snapshot=?",
+                            (row["comment_id"], row["resource_id"])).fetchone()
+    elif row["event_type"] == "snapshot_shared":
+        source = db.execute("SELECT text_enc FROM shared_snapshots WHERE id=? AND space_id=? AND revoked_at IS NULL",
+                            (row["resource_id"], row["space_id"])).fetchone()
+    else:
+        return ""
+    return cipher.decrypt_text(source[0]).strip() if source else ""
 
 
 def _quiet_now(db: sqlite3.Connection, user_id: int, settings: Settings) -> bool:
@@ -354,7 +377,7 @@ def dispatch_pending(
             space_id = int(row["space_id"])
             user_id = int(row["user_id"])
             pref = db.execute(
-                "SELECT enabled, include_title FROM user_push_preferences WHERE space_id=? AND user_id=? AND category=? AND channel=?",
+                "SELECT enabled, include_title, detail FROM user_push_preferences WHERE space_id=? AND user_id=? AND category=? AND channel=?",
                 (space_id, user_id, row["category"], channel),
             ).fetchone()
             policy = space_policy(db, space_id)[row["category"]]
@@ -370,6 +393,8 @@ def dispatch_pending(
                        WHERE s.id=? AND s.space_id=? AND m.user_id=? AND m.left_at IS NULL
                        AND s.revoked_at IS NULL AND s.created_at>=m.joined_at""",
                     (row["resource_id"], space_id, user_id)).fetchone())
+                or (row["comment_id"] and not db.execute(
+                    "SELECT 1 FROM comments WHERE id=? AND snapshot=?", (row["comment_id"], row["resource_id"])).fetchone())
                 or (row["resource_type"] == "plan" and user_id not in active_participant_ids(db, row["resource_id"]))
             ):
                 _cancel(db, row["id"], "接收条件已撤回")
@@ -392,8 +417,19 @@ def dispatch_pending(
             label = next((c["label"] for c in CATEGORIES if c["key"] == row["category"]), "空间通知")
             try:
                 parts = [EVENT_LABELS.get(row["event_type"], "有新的空间动态"), title]
-                if settings.public_base_url:
-                    parts.append(_link(settings, row))
+                link = settings.public_base_url.rstrip("/") + notification_path(row) if settings.public_base_url else ""
+                detail = min(row["detail"], policy["detail"], pref["detail"])
+                if detail and row["resource_type"] == "record":
+                    text = shared_body(db, cipher, row)
+                    # Leave room for the event label, truncation notice and URL.
+                    limit = 120 if detail == 1 else (3800 if channel == "telegram" else 1800)
+                    limit = max(0, limit - (len(link) if detail == 2 else 0))
+                    if len(text) > limit:
+                        text = text[:limit] + "…（已截断）"
+                        link = "查看全文 " + link if link else "请进入空间查看全文"
+                    parts.append(text)
+                if link:
+                    parts.append(link)
                 channels.send(settings, config, cipher.decrypt_text(binding["target_enc"]), label,
                               "\n".join(filter(None, parts)))
             except PushError as exc:
@@ -456,6 +492,6 @@ def notification_tick(settings: Settings) -> dict:
     try:
         cipher = Cipher(settings.encryption_key)
         enqueue_due_reminders(db, cipher, settings)
-        return dispatch_pending(db, settings, cipher)
+        return dispatch_pending(db, settings, cipher) if settings.notification_worker_enabled else {}
     finally:
         db.close()

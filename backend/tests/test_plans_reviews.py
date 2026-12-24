@@ -419,3 +419,19 @@ def test_review_requires_matching_template_fields(env, couple):
     # The first save fixed the template at R02.
     assert a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": []}).status_code == 409
     assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 422
+
+
+def test_removed_review_template_preserves_draft(couple):
+    a, b = couple["a"], couple["b"]
+    pid = ended_plan(a, b, couple["alice"]["id"], couple["bob"]["id"])["id"]
+    url = f"/api/plans/{pid}/reviews"
+    template = next(t for t in a.get("/api/review-templates").json()["items"] if t["id"] == "R01")
+    fields = make_review_fields(template["items"], dict(
+        comfort=5, satisfaction=4, trust=5, will_again=4, favorite="海边", adjust="时间"), [])
+    payload = {"template_id":"R01", "fields":fields}
+    assert a.put(url, json=payload).is_success
+    assert a.delete("/api/admin/content/templates/R01").is_success
+    assert b.put(url, json=payload).status_code == 409
+    assert a.put(url, json=payload).is_success
+    assert a.post(url+"/submit").is_success
+    assert a.get(url).json()["my_review"]["template_id"] == "R01"

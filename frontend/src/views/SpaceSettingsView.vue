@@ -10,9 +10,10 @@ const isOwner = computed(() => !!space.value?.is_owner);
 const edit = reactive({ name: "", max_members: 3 });
 const invitations = ref<any[]>([]);
 const createdLink = ref("");
+const levels = ["简单提醒", "内容摘要", "完整正文"];
 const notifications = ref<any>(null);
-const prefs = reactive<Record<string, Record<string, { enabled: boolean; include_title: boolean }>>>({});
-const policies = reactive<Record<string, { allowed: boolean; allow_title: boolean }>>({});
+const prefs = reactive<Record<string, Record<string, { enabled: boolean; detail: number; include_title: boolean }>>>({});
+const policies = reactive<Record<string, { allowed: boolean; detail: number; allow_title: boolean }>>({});
 const transferTo = ref(0);
 const deleteConfirm = ref("");
 const busy = ref(false);
@@ -21,7 +22,7 @@ function fillNotifications(data: any) {
   notifications.value = data;
   Object.assign(prefs, data.preferences);
   for (const category of data.categories) {
-    policies[category.key] = { allowed: category.owner_allowed, allow_title: category.allow_title };
+    policies[category.key] = { detail: category.detail, allowed: category.owner_allowed, allow_title: category.allow_title };
   }
 }
 
@@ -212,7 +213,7 @@ onMounted(async () => {
     <details v-if="notifications" class="card mb-16">
       <summary>我的通知</summary>
       <RouterLink to="/account#push" class="small link">渠道绑定与免打扰</RouterLink>
-      <p class="small muted">默认全部关闭。未绑定时先保存选择，连接后生效。通知不含日记、复盘、偏好、指导正文或计划边界。</p>
+      <p class="small muted">默认全部关闭。未绑定时先保存选择，连接后生效。开启摘要或全文会将已分享的文字、评论和回复发送至外部平台，送达后无法保证撤回。超长正文会截断。</p>
       <div v-for="(name, channel) in pushNames" :key="channel" class="notify-list mt-12">
         <h3>{{ name }}</h3>
         <div v-for="category in notifications.categories" :key="category.key" class="notify-row">
@@ -222,6 +223,12 @@ onMounted(async () => {
           </label>
           <label v-if="category.allow_title && category.key.startsWith('plan_')" class="small inline-check">
             <input v-model="prefs[channel][category.key].include_title" type="checkbox" :disabled="!prefs[channel][category.key].enabled" /> 允许显示计划标题
+          </label>
+          <label v-if="category.key === 'shared_record'" class="small">推送内容
+            <select v-model.number="prefs[channel][category.key].detail" :disabled="!category.owner_allowed">
+              <option v-for="(name, i) in levels" :key="i" :value="i" :disabled="i > category.detail">{{ name }}</option>
+            </select>
+            <small>空间上限为{{ levels[category.detail] }}</small>
           </label>
           <span v-if="!category.owner_allowed" class="tag tag-muted">空间已关闭此类</span>
         </div>
@@ -235,7 +242,12 @@ onMounted(async () => {
       <div class="notify-list mt-12">
         <div v-for="category in notifications.categories" :key="category.key" class="notify-row">
           <label class="inline-check"><input v-model="policies[category.key].allowed" type="checkbox" /> <span><strong>{{ category.label }}</strong></span></label>
-          <label class="small inline-check"><input v-model="policies[category.key].allow_title" type="checkbox" :disabled="!policies[category.key].allowed" /> 允许成员选择显示标题</label>
+          <label v-if="category.key === 'shared_record'" class="small">内容上限
+            <select v-model.number="policies[category.key].detail" :disabled="!policies[category.key].allowed">
+              <option v-for="(name,i) in levels" :key="i" :value="i">{{ name }}</option>
+            </select>
+          </label>
+          <label v-if="category.key.startsWith('plan_')" class="small inline-check"><input v-model="policies[category.key].allow_title" type="checkbox" :disabled="!policies[category.key].allowed" /> 允许成员选择显示标题</label>
         </div>
       </div>
       <button class="btn btn-primary btn-sm mt-12" @click="savePolicy">保存空间范围</button>

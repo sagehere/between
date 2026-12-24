@@ -37,12 +37,6 @@ watch(
   },
 );
 
-function switchMode(next: "login" | "setup" | "join") {
-  mode.value = next;
-  error.value = "";
-  form.password = "";
-}
-
 async function submit() {
   if (submitting.value) return;
   error.value = "";
@@ -136,9 +130,6 @@ async function submit() {
           <p class="auth-lead">
             {{ mode === "login" ? "账号彼此独立，你的日记、偏好和未分享的复盘始终只属于你自己。" : "使用空间邀请链接加入。加入前会说明你能看到什么。" }}
           </p>
-          <div class="auth-tabs" role="tablist">
-            <button type="button" role="tab" :aria-selected="true" class="active" @click="switchMode('login')">登录</button>
-          </div>
         </template>
 
         <form class="auth-form" @submit.prevent="submit">
@@ -189,7 +180,7 @@ async function submit() {
 
           <button type="submit" class="btn btn-primary btn-lg btn-block" :disabled="submitting">
             <span v-if="submitting" class="spinner"></span>
-            {{ submitting ? "请稍候…" : mode === "login" ? "进入之间" : mode === "setup" ? "创建我们的私密空间" : "加入小空间" }}
+            {{ submitting ? "请稍候…" : mode === "login" ? "进入空间" : mode === "setup" ? "创建我们的私密空间" : "加入小空间" }}
           </button>
         </form>
 
@@ -366,30 +357,6 @@ async function submit() {
   font-size: 12.8px;
   color: var(--muted);
   line-height: 1.8;
-}
-.auth-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  margin-bottom: 16px;
-  border-radius: 99px;
-  border: 1px solid var(--line);
-  background: rgba(7, 8, 24, 0.45);
-}
-.auth-tabs button {
-  flex: 1;
-  padding: 7px 10px;
-  border-radius: 99px;
-  color: var(--muted);
-  font-size: 12.5px;
-  transition: all 0.2s ease;
-}
-.auth-tabs button.active {
-  color: #2b1c0c;
-  background: linear-gradient(135deg, #ffe7b0, #eabe73);
-  font-weight: 600;
-  box-shadow: 0 4px 16px rgba(225, 167, 86, 0.22);
 }
 .tabs-note {
   flex: 1;

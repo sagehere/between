@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { openAssistant, store } from "./store";
 import BottomNav from "./components/BottomNav.vue";
 import AssistantPanel from "./components/AssistantPanel.vue";
+import Inbox from "./components/Inbox.vue";
 import ToastHost from "./components/ToastHost.vue";
 import Icon from "./components/Icon.vue";
 
@@ -52,6 +53,7 @@ function switchSpace(event: Event) {
         <button v-if="store.space" class="assistant-button" type="button" aria-label="打开之间助手" title="之间助手" @click="openAssistant">
           <Icon name="sparkle" :size="22" />
         </button>
+        <Inbox v-if="store.space && store.spaceId" :space="store.spaceId" :key="store.spaceId" />
         <RouterLink :to="store.space ? `/s/${store.spaceId}/me` : '/account'" class="user-chip" aria-label="打开我的">
           <span class="avatar-sm">{{ initial }}</span>
           <span class="user-chip-name">{{ store.user.display_name }}</span>

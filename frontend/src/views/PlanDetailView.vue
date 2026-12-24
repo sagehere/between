@@ -519,7 +519,8 @@ async function saveReview(submit: boolean) {
               </span>
             </div>
 
-            <template v-if="!reviewDraft">
+            <p v-if="!reviewDraft && !templates.length" class="muted">暂无可用复盘模板，请联系管理员。</p>
+            <template v-else-if="!reviewDraft">
               <p class="small muted mt-8">选择一套适合这次体验的复盘模板。提交前，每一项都可以单独决定是否分享给伴侣。</p>
               <div class="template-list">
                 <button

@@ -243,7 +243,7 @@ def remove_member(
         raise HTTPException(status_code=409, detail="不能移除空间所有者；请先转移所有权")
     db.execute("BEGIN IMMEDIATE")
     try:
-        end_membership(db, space_id, member_id, int(user["id"]))
+        end_membership(db, space_id, member_id, int(user["id"]), cipher)
         enqueue_event(
             db, cipher, space_id=space_id, event_type="member_left",
             category="membership", actor_id=int(user["id"]), resource_type="settings",
@@ -267,7 +267,7 @@ def leave_space(
         raise HTTPException(status_code=409, detail="所有者需先转移所有权或解散空间")
     db.execute("BEGIN IMMEDIATE")
     try:
-        end_membership(db, space_id, int(user["id"]), int(user["id"]))
+        end_membership(db, space_id, int(user["id"]), int(user["id"]), cipher)
         enqueue_event(
             db, cipher, space_id=space_id, event_type="member_left",
             category="membership", actor_id=int(user["id"]), resource_type="settings",

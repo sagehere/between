@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import channels
+from ..utc import now_iso
 from ..channels import Channel, CHANNELS
 from ..security import hash_token
 from ..deps import (
@@ -21,7 +22,7 @@ from ..deps import (
     require_space_owner,
 )
 from ..push_service import (
-    category_list,
+    category_list, EVENT_LABELS, notification_path,
     notification_settings,
     set_notification_settings,
     set_space_policy,
@@ -43,6 +44,7 @@ class NotificationSettingsBody(BaseModel):
 
 class PreferenceValue(BaseModel):
     enabled: bool = False
+    detail: int | None = Field(None, ge=0, le=2)
     include_title: bool = False
 
 
@@ -52,6 +54,7 @@ class PreferencesBody(BaseModel):
 
 class PolicyValue(BaseModel):
     allowed: bool = True
+    detail: int | None = Field(None, ge=0, le=2)
     allow_title: bool = False
 
 
@@ -128,7 +131,7 @@ def push_status(account=Depends(get_current_account), db=Depends(get_db), settin
         cfg = channels.resolve(db, settings, cipher, channel)
         row = channels.binding(db, account["id"], channel, cfg, cipher)
         result[channel] = {"configured": cfg.ready, "bound": bool(row), "enabled": bool(row and row["active"])}
-    return {"channels": result, "timezone": settings.timezone, "settings": notification_settings(db, account["id"])}
+    return {"channels": result, "has_public_url": bool(settings.public_base_url), "timezone": settings.timezone, "settings": notification_settings(db, account["id"])}
 
 
 @account_router.post("/pushplus/callback")
@@ -278,6 +281,7 @@ def get_notification_choices(
             {
                 **item,
                 "owner_allowed": policy[key]["allowed"],
+                "detail": policy[key]["detail"],
                 "allow_title": policy[key]["allow_title"],
             }
         )
@@ -285,7 +289,7 @@ def get_notification_choices(
         "categories": categories,
         "quiet": notification_settings(db, int(user["id"])),
         "preferences": {c: user_preferences(db, space_id, int(user["id"]), c) for c in CHANNELS},
-        "note": "推送默认关闭。通知只包含通用提示和进入站点的链接，不包含日记、复盘、偏好、指导正文或计划边界。",
+        "note": "推送默认关闭。共同记录默认仅提醒，可按空间上限选择分享片段、评论和回复的展示程度。",
     }
 
 
@@ -322,3 +326,44 @@ def update_policy(
     db.commit()
     policy = space_policy(db, int(user["space_id"]))
     return {"policies": policy}
+
+
+# Keep counts, listing and read receipts scoped to the same accessible resources.
+_VISIBLE = """
+space_id=:space AND user_id=:uid AND created_at>=:joined
+AND (resource_type!='plan' OR EXISTS (
+    SELECT 1 FROM plan_participants p WHERE p.plan_id=inbox.resource_id
+    AND p.user_id=:uid AND p.left_at IS NULL))
+AND (resource_type!='record' OR EXISTS (
+    SELECT 1 FROM shared_snapshots s WHERE s.id=inbox.resource_id
+    AND s.space_id=:space AND s.revoked_at IS NULL AND s.created_at>=:joined))
+AND (comment_id IS NULL OR EXISTS (
+    SELECT 1 FROM comments c WHERE c.id=inbox.comment_id AND c.snapshot=inbox.resource_id))
+"""
+
+
+def _scope(user):
+    return dict(space=user["space_id"], uid=user["id"], joined=user["joined_at"])
+
+
+@space_router.get("/inbox")
+def inbox(before: int = 0, count_only: bool = False, user=Depends(get_current_user), db=Depends(get_db)):
+    args = dict(_scope(user), before=before)
+    count = db.execute(f"SELECT COUNT(*) FROM inbox WHERE {_VISIBLE} AND read_at IS NULL", args).fetchone()[0]
+    if count_only:
+        return {"unread": count}
+    rows = db.execute(f"""SELECT * FROM inbox WHERE {_VISIBLE} AND (:before=0 OR id<:before)
+                          ORDER BY id DESC LIMIT 21""", args).fetchall()
+    return {"unread": count, "more": len(rows)>20, "items": [
+        {"id": r["id"], "title": EVENT_LABELS.get(r["event_type"], "空间动态"),
+         "path": notification_path(r), "created": r["created_at"], "read": bool(r["read_at"])}
+        for r in rows[:20]]}
+
+
+@space_router.put("/inbox/{message_id}/read")
+def mark_read(message_id: int, through: bool = False, user=Depends(get_current_user), db=Depends(get_db)):
+    condition = "id<=:mid" if through else "id=:mid"
+    db.execute(f"UPDATE inbox SET read_at=:ts WHERE {_VISIBLE} AND read_at IS NULL AND {condition}",
+               dict(_scope(user), ts=now_iso(), mid=message_id))
+    db.commit()
+    return inbox(count_only=True, user=user, db=db)

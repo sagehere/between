@@ -155,14 +155,23 @@ try {
   await alice.getByRole("button", { name: "推送配置" }).click();
   await alice.getByRole("heading", { name: "Telegram" }).waitFor();
   await alice.goto(base + "/s/" + spaceId + "/settings");
+  const policy = alice.locator("details").filter({hasText:"空间推送权限"});
+  await policy.locator("summary").click();
+  await policy.locator("select").selectOption("2");
+  await policy.getByRole("button", {name:"保存空间范围"}).click();
+  await alice.getByText("空间推送范围已保存").first().waitFor();
   const notifications = alice.locator("details").filter({ hasText: "我的通知" });
   await notifications.locator("summary").click();
   await notifications.locator(".notify-list").nth(1).locator("input").first().check();
+  await notifications.locator("select").nth(1).selectOption("2");
   await notifications.getByRole("button", { name: "保存我的通知选择" }).click();
   await alice.getByText("通知偏好已保存").first().waitFor();
   await alice.reload();
   await notifications.locator("summary").click();
   await notifications.getByRole("heading", { name: "Telegram" }).waitFor();
+  if (await notifications.locator("select").nth(1).inputValue() !== "2" ||
+      await notifications.locator("select").first().inputValue() !== "0")
+    throw new Error("notification detail levels did not persist independently");
   if (await notifications.locator(".notify-list input:checked").count() !== 1)
     throw new Error("channel preferences did not persist independently");
   await alice.goto(base + "/s/" + spaceId + "/home");
@@ -187,6 +196,34 @@ try {
   await snapshot.getByText("下次再去").waitFor();
   await alice.locator(".diary-shared-item summary").first().click();
   await alice.locator(".message").getByText("下次再去").waitFor();
+  const bell = alice.getByRole("button", {name:/消息中心，/});
+  await bell.click();
+  await alice.locator("dialog .entry.fresh").filter({hasText:"你的日记收到新评论"}).first().click();
+  await alice.locator(".type-snapshot .message.target").getByText("下次再去").waitFor();
+  await bell.click();
+  await alice.locator("dialog .entry").first().waitFor();
+  const markAll = alice.getByRole("button", {name:"全部已读"});
+  if (await markAll.isEnabled()) await markAll.click();
+  await alice.getByRole("button", {name:"关闭消息中心"}).click();
+  await alice.getByRole("button", {name:"消息中心，0 条未读"}).waitFor();
+  await alice.goto(base + "/admin");
+  const checks = alice.locator(".admin-row input[type=checkbox]");
+  await checks.first().check();
+  await checks.nth(1).check();
+  await alice.getByRole("button", {name:"批量隐藏"}).click();
+  await alice.getByText("已处理 2 项").first().waitFor();
+  await checks.first().check();
+  await checks.nth(1).check();
+  await alice.getByRole("button", {name:"批量显示"}).click();
+  const login = await browser.newPage({viewport:{width:390,height:844}});
+  await login.goto(base+"/welcome");
+  await login.getByRole("button",{name:"进入空间"}).waitFor();
+  if (await login.locator(".auth-tabs").count()) throw new Error("duplicate login tab");
+  await login.getByPlaceholder("字母", {exact:false}).fill("alice");
+  await login.locator('input[type=password]').fill("alicepass12345");
+  await login.locator('input[type=password]').press("Enter");
+  await login.waitForURL(/\/s\/\d+\/home$/);
+  await login.close();
   await bob.locator(".top-space select").selectOption("join");
   await bob.locator("#join input").first().waitFor();
   console.log("spaces browser smoke passed");

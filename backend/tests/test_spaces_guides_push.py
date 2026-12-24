@@ -241,6 +241,7 @@ def test_member_removal_pauses_plan_and_requires_new_version(env):
     paused = a.get(f"/api/spaces/{sid}/plans/{pid}").json()
     assert paused["state"] == "paused" and paused["version"] == version + 1
     assert paused["confirmations"]["agree"] == []
+    assert any("计划参与者" in m["title"] for m in b.get(f"/api/spaces/{sid}/notifications/inbox").json()["items"])
     assert c.get(f"/api/spaces/{sid}/plans/{pid}").status_code == 404
     # The remaining participants can revise and continue as a new version.
     edited = dict(body)
@@ -600,6 +601,32 @@ def test_dual_push_scope_binding_and_retraction():
     assert "PRIVATE_TITLE" not in next(x["content"] for x in bodies if "to" in x)
     assert "BOUNDARY" not in str(bodies)
     bodies.clear()
+    url = f"/api/spaces/{sid}/notifications"
+    assert a.put(url+"/policy", json={"policies":{"shared_record":{"detail":2}}}).is_success
+    assert b.put(url+"/preferences", json={"preferences":{
+        "telegram":{"shared_record":{"enabled":True,"detail":2}},
+        "pushplus":{"shared_record":{"enabled":True,"detail":0}}}}).is_success
+    diary = a.post("/api/diary", json={"title":"hidden","content":"public excerpt PRIVATE"}).json()
+    share = a.post(f"/api/diary/{diary['id']}/share",json={"mode":"excerpt","text":"public excerpt","discussion":True}).json()
+    assert dispatch_pending(raw, env.settings, Cipher(env.encryption_key))["sent"] == 2
+    assert "public excerpt" in next(x["text"] for x in bodies if "chat_id" in x)
+    assert "public excerpt" not in next(x["content"] for x in bodies if "to" in x)
+    assert "PRIVATE" not in str(bodies)
+    bodies.clear()
+    path = f"/api/spaces/{sid}/snapshots/{share['id']}/comments"
+    assert b.post(path,json={"text":"test"}).is_success
+    parent = b.get(path).json()["items"][0]["id"]
+    assert a.post(path,json={"text":"reply" + "文"*1600,"parent":parent}).is_success
+    assert a.put(url+"/policy", json={"policies":{"shared_record":{"detail":1}}}).is_success
+    assert dispatch_pending(raw, env.settings, Cipher(env.encryption_key))["sent"] == 2
+    assert "查看全文" in str(bodies) and "文"*130 not in str(bodies)
+    inbox = b.get(url+"/inbox").json()
+    assert len([m for m in inbox["items"] if "comment=" in m["path"]]) == 1
+    mid = inbox["items"][0]["id"]
+    assert b.put(f"{url}/inbox/{mid}/read").json()["unread"] == inbox["unread"]-1
+    assert b.put(f"{url}/inbox/{mid}/read?through=true").json()["unread"] == 0
+    assert a.get(url+"/inbox").json()["unread"] > 0
+    bodies.clear()
     throttle = True
     create_plan(a, couple["alice"]["id"], couple["bob"]["id"], title="RETRY", scheduled_at=None)
     assert dispatch_pending(raw, env.settings, Cipher(env.encryption_key))["sent"] == 1
@@ -645,6 +672,7 @@ def test_plan_reminder_rechecks_participants(env):
     settings = env.settings.with_changes(telegram_token=cfg.token, push_transport=httpx.MockTransport(unexpected))
     assert enqueue_due_reminders(db, cipher, settings) == 1
     assert enqueue_due_reminders(db, cipher, settings) == 0
+    assert db.execute("SELECT COUNT(*) FROM inbox WHERE event_type='plan_reminder'").fetchone()[0] == 2
     assert db.execute("SELECT user_id FROM notification_outbox").fetchone()[0] == bob
     db.execute("UPDATE plan_participants SET left_at=? WHERE user_id=?", (now_iso(), bob))
     db.commit()

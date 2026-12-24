@@ -311,6 +311,7 @@ FLAG_LABELS = {"roles": "分工变化", "content": "活动内容变化", "bounda
 @router.get("/timeline")
 def timeline(
     recent: bool = False,
+    snapshot: int | None = None,
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
@@ -476,7 +477,13 @@ def timeline(
     items.sort(key=lambda item: item["date"], reverse=True)
     if recent:
         return {"items":[{k:item[k] for k in ("id","label","date","type")} for item in items[:3]]}
-    return {"items": items[:200], "note": "共同时间线只展示你参与的共同经历、加入空间后已分享的内容；未分享的复盘字段、私人日记和单项偏好不会出现在这里。"}
+    visible = items[:200]
+    if snapshot:
+        # A deep link can target an older share outside the recent window.
+        target = next((i for i in items[200:] if i.get("snapshot_id") == snapshot), None)
+        if target:
+            visible.append(target)
+    return {"items": visible, "note": "共同时间线只展示你参与的共同经历、加入空间后已分享的内容；未分享的复盘字段、私人日记和单项偏好不会出现在这里。"}
 
 
 @router.get("/milestones")

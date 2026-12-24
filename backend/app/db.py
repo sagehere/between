@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 
 CREATE TABLE IF NOT EXISTS topics (
+    deleted_at TEXT,
     id TEXT PRIMARY KEY,
     space_id INTEGER REFERENCES spaces(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
@@ -85,6 +86,7 @@ CREATE TABLE IF NOT EXISTS topics (
 );
 
 CREATE TABLE IF NOT EXISTS lessons (
+    deleted_at TEXT,
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     category TEXT NOT NULL,
@@ -108,6 +110,7 @@ CREATE TABLE IF NOT EXISTS lessons (
 );
 
 CREATE TABLE IF NOT EXISTS creatives (
+    deleted_at TEXT,
     id TEXT PRIMARY KEY,
     space_id INTEGER REFERENCES spaces(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
@@ -127,6 +130,7 @@ CREATE TABLE IF NOT EXISTS creatives (
 );
 
 CREATE TABLE IF NOT EXISTS review_templates (
+    deleted_at TEXT,
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
@@ -407,6 +411,7 @@ CREATE TABLE IF NOT EXISTS push_requests (
 );
 
 CREATE TABLE IF NOT EXISTS space_push_policies (
+    detail INTEGER NOT NULL DEFAULT 0,
     space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     category TEXT NOT NULL,
     allowed INTEGER NOT NULL DEFAULT 1,
@@ -417,6 +422,7 @@ CREATE TABLE IF NOT EXISTS space_push_policies (
 );
 
 CREATE TABLE IF NOT EXISTS user_push_preferences (
+    detail INTEGER NOT NULL DEFAULT 0,
     channel TEXT NOT NULL,
     space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -425,6 +431,20 @@ CREATE TABLE IF NOT EXISTS user_push_preferences (
     include_title INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (space_id, user_id, category, channel)
+);
+
+CREATE TABLE IF NOT EXISTS inbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id INTEGER NOT NULL REFERENCES spaces ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    comment_id INTEGER,
+    created_at TEXT NOT NULL,
+    read_at TEXT,
+    UNIQUE(space_id,user_id,event_key)
 );
 
 CREATE TABLE IF NOT EXISTS notification_settings (
@@ -436,6 +456,8 @@ CREATE TABLE IF NOT EXISTS notification_settings (
 );
 
 CREATE TABLE IF NOT EXISTS notification_outbox (
+    comment_id INTEGER,
+    detail INTEGER NOT NULL DEFAULT 0,
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     dedupe_key TEXT NOT NULL UNIQUE,
     channel TEXT NOT NULL,
@@ -474,6 +496,7 @@ CREATE INDEX IF NOT EXISTS idx_pref_history_user ON preference_history(user_id, 
 CREATE INDEX IF NOT EXISTS idx_preferences_space ON preferences(space_id, topic_id);
 CREATE INDEX IF NOT EXISTS idx_plans_space ON plans(space_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_guides_space ON play_guides(space_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_inbox ON inbox(space_id,user_id,id DESC);
 CREATE INDEX IF NOT EXISTS idx_outbox_ready ON notification_outbox(status, next_attempt_at);
 """
 

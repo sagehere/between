@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { del, errorMessage, get, post, put } from "../api";
 import { toast } from "../store";
@@ -40,7 +40,8 @@ async function loadTimeline() {
   timelineLoading.value = true;
   timelineError.value = "";
   try {
-    timelineData.value = await get("/api/timeline");
+    const snapshot = Number(route.query.snapshot);
+    timelineData.value = await get(snapshot ? "/api/timeline?snapshot=" + snapshot : "/api/timeline");
   } catch (e: any) {
     timelineError.value = errorMessage(e);
   } finally {
@@ -281,10 +282,19 @@ watch(
     const next = normalize(value);
     if (next !== tab.value) {
       tab.value = next;
-      loadActive();
     }
   },
 );
+watch([() => route.query.snapshot, () => route.query.comment], ([id]) => {
+  if (id && tab.value === "timeline" && !timelineLoading.value) loadTimeline();
+});
+watch(timelineData, async () => {
+  await nextTick();
+  if (!route.query.snapshot) return;
+  const target = document.getElementById("share-" + route.query.snapshot);
+  if (target) target.scrollIntoView({block:"center"});
+  else toast("这条分享已撤回或无法查看", "error");
+});
 watch(tab, loadActive);
 onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiary()});
 </script>
@@ -325,7 +335,7 @@ onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiar
         <div v-for="group in timelineGroups" :key="group.label" class="timeline-day">
           <div class="timeline-day-label"><span>{{ group.label }}</span></div>
           <div class="timeline-day-items">
-            <article v-for="item in group.items" :key="item.id" class="timeline-item" :class="`type-${item.type}`">
+            <article v-for="item in group.items" :key="item.id" :id="item.type === 'snapshot' ? 'share-'+item.snapshot_id : undefined" class="timeline-item" :class="`type-${item.type}`">
               <div class="timeline-marker"><Icon :name="timelineIcon(item)" :size="17" /></div>
               <div class="timeline-card card-soft">
                 <div class="row between wrap">
@@ -346,7 +356,7 @@ onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiar
                 <template v-else-if="item.type === 'snapshot'">
                   <p class="timeline-label">{{ item.label }}</p>
                   <JournalRead :text="item.text" :extra="item.extra" :share="item.snapshot_id"/>
-                  <Discussion :item="item"/>
+                  <Discussion :item="item" :key="item.snapshot_id + ':' + route.fullPath" :focus="Number(route.query.snapshot)===item.snapshot_id ? Number(route.query.comment) : 0"/>
                   <button v-if="item.can_revoke" type="button" class="btn btn-ghost btn-sm mt-8" @click="revokeSnapshot(item.snapshot_id, loadTimeline)"><Icon name="trash" :size="14" /> 撤回这条分享</button>
                 </template>
 

@@ -202,7 +202,7 @@ def redeem_invitation(
 
 
 def end_membership(
-    db: sqlite3.Connection, space_id: int, user_id: int, actor_id: int | None
+    db: sqlite3.Connection, space_id: int, user_id: int, actor_id: int | None, cipher
 ) -> None:
     """Revoke a membership and stop plans that depended on this participant.
 
@@ -248,6 +248,9 @@ def end_membership(
             "DELETE FROM plan_roles WHERE plan_id = ? AND user_id = ?",
             (plan["id"], user_id),
         )
+        from .push_service import notify_plan
+        updated = db.execute("SELECT * FROM plans WHERE id=?", (plan["id"],)).fetchone()
+        notify_plan(db, cipher, updated, "membership_changed", "plan_action", actor_id)
     # Closed plans keep their history, but the member is no longer an active
     # participant in any future interaction.
     db.execute(

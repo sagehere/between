@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -89,7 +89,7 @@ def admin_overview(
     counts = {}
     for kind in KINDS:
         table = KIND_TABLE[kind]
-        scope = " WHERE space_id IS NULL" if kind in ("topics", "creatives") else ""
+        scope = " WHERE deleted_at IS NULL" + (" AND space_id IS NULL" if kind in ("topics", "creatives") else "")
         scope_and = " AND space_id IS NULL" if kind in ("topics", "creatives") else ""
         total = db.execute(f"SELECT COUNT(*) AS n FROM {table}{scope}").fetchone()["n"]
         published = db.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE is_published = 1{scope_and}").fetchone()["n"]
@@ -112,7 +112,7 @@ def admin_list_content(
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     kind = _kind_or_404(kind)
-    scope = " WHERE space_id IS NULL" if kind in ("topics", "creatives") else ""
+    scope = " WHERE deleted_at IS NULL" + (" AND space_id IS NULL" if kind in ("topics", "creatives") else "")
     rows = db.execute(f"SELECT * FROM {KIND_TABLE[kind]}{scope} ORDER BY sort_order, id").fetchall()
     return {"kind": kind, "items": [admin_serialize(kind, row) for row in rows]}
 
@@ -133,7 +133,7 @@ def admin_create_content(
     except ContentError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
-    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ? AND deleted_at IS NULL", (item_id,)).fetchone()
     return admin_serialize(kind, row)
 
 
@@ -146,13 +146,13 @@ def admin_update_content(
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     kind = _kind_or_404(kind)
-    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ? AND deleted_at IS NULL", (item_id,)).fetchone()
     if row is None or (kind in ("topics", "creatives") and row["space_id"] is not None):
         raise HTTPException(status_code=404, detail="内容不存在")
     try:
         existing = editable_content(kind, row)
         data = normalize_content(kind, payload, existing)
-        validate_references(db, kind, data)
+        validate_references(db, kind, data, previous=existing)
         from ..content_admin import update_content
 
         update_content(db, kind, item_id, data, admin["display_name"])
@@ -160,50 +160,53 @@ def admin_update_content(
     except ContentError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
-    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ? AND deleted_at IS NULL", (item_id,)).fetchone()
     return admin_serialize(kind, row)
 
 
+class BatchAction(BaseModel):
+    action: Literal["show", "hide", "delete"]
+    ids: list[str] = Field(min_length=1)
+
+
+def _change_content(db, kind, action, ids):
+    table = KIND_TABLE[_kind_or_404(kind)]
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        ids = list(dict.fromkeys(ids))
+        for key in ids:
+            row = db.execute(f"SELECT * FROM {table} WHERE id=? AND deleted_at IS NULL", (key,)).fetchone()
+            if row is None or ("space_id" in row.keys() and row["space_id"] is not None):
+                raise HTTPException(404, f"公共内容不存在：{key}")
+            if kind == "lessons" and action == "show" and row["is_safety"]:
+                if not row["safety_reviewed"] or not json.loads(row["sources"] or "[]"):
+                    raise HTTPException(409, f"安全类课程尚未核验来源，不能发布：{key}")
+        stamp = now_iso()
+        db.executemany(f"UPDATE {table} SET deleted_at=?,is_published=?,updated_at=? WHERE id=?",
+                       [(stamp if action == "delete" else None, action == "show", stamp, key) for key in ids])
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"ok": True, "count": len(ids)}
+
+
+@router.post("/content/{kind}/batch")
+def batch_content(kind: str, body: BatchAction, admin=Depends(require_admin), db=Depends(get_db)):
+    return _change_content(db, kind, body.action, body.ids)
+
+
 @router.patch("/content/{kind}/{item_id}/visibility")
-def admin_set_visibility(
-    kind: str,
-    item_id: str,
-    body: VisibilityBody,
-    admin: sqlite3.Row = Depends(require_admin),
-    db: sqlite3.Connection = Depends(get_db),
-) -> dict:
-    kind = _kind_or_404(kind)
-    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
-    if row is None or (kind in ("topics", "creatives") and row["space_id"] is not None):
-        raise HTTPException(status_code=404, detail="内容不存在")
-    if kind == "lessons" and body.is_published and row["is_safety"]:
-        if not row["safety_reviewed"] or not json.loads(row["sources"] or "[]"):
-            raise HTTPException(status_code=409, detail="安全类课程尚未核验来源，不能发布")
-    db.execute(
-        f"UPDATE {KIND_TABLE[kind]} SET is_published = ?, updated_at = ? WHERE id = ?",
-        (1 if body.is_published else 0, now_iso(), item_id),
-    )
-    db.commit()
-    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
+def admin_set_visibility(kind: str, item_id: str, body: VisibilityBody,
+                         admin=Depends(require_admin), db=Depends(get_db)):
+    _change_content(db, kind, "show" if body.is_published else "hide", [item_id])
+    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id=?", (item_id,)).fetchone()
     return admin_serialize(kind, row)
 
 
 @router.delete("/content/{kind}/{item_id}")
-def admin_delete_content(
-    kind: str,
-    item_id: str,
-    admin: sqlite3.Row = Depends(require_admin),
-    db: sqlite3.Connection = Depends(get_db),
-) -> dict:
-    kind = _kind_or_404(kind)
-    row = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
-    if row is None or (kind in ("topics", "creatives") and row["space_id"] is not None):
-        raise HTTPException(status_code=404, detail="内容不存在")
-    if row["is_builtin"]:
-        raise HTTPException(status_code=409, detail="内置内容可以隐藏，但不能删除")
-    db.execute(f"DELETE FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,))
-    db.commit()
-    return {"ok": True}
+def admin_delete_content(kind: str, item_id: str, admin=Depends(require_admin), db=Depends(get_db)):
+    return _change_content(db, kind, "delete", [item_id])
 
 
 @router.get("/export")
@@ -221,6 +224,7 @@ def admin_import(
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     try:
+        db.execute("BEGIN IMMEDIATE")
         return import_library(db, body.data, body.mode, admin["display_name"])
     except ContentError as exc:
         db.rollback()
@@ -339,7 +343,7 @@ def admin_approve_candidate(
     except ContentError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
-    created = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ?", (item_id,)).fetchone()
+    created = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ? AND deleted_at IS NULL", (item_id,)).fetchone()
     return {"approved": True, "item": admin_serialize(kind, created), "candidate": _candidate_payload(db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone())}
 
 

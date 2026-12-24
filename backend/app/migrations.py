@@ -264,6 +264,14 @@ def migrate(db_path: str | Path) -> None:
             _add_column(conn, table, "extra_enc TEXT", "extra_enc")
         _add_column(conn, "shared_snapshots", "discussion INTEGER DEFAULT 0", "discussion")
         _add_column(conn, "notification_outbox", "channel TEXT NOT NULL DEFAULT 'legacy'", "channel")
+        _add_column(conn, "lessons", "deleted_at TEXT", "deleted_at")
+        _add_column(conn, "topics", "deleted_at TEXT", "deleted_at")
+        _add_column(conn, "creatives", "deleted_at TEXT", "deleted_at")
+        _add_column(conn, "review_templates", "deleted_at TEXT", "deleted_at")
+        _add_column(conn, "space_push_policies", "detail INTEGER NOT NULL DEFAULT 0", "detail")
+        _add_column(conn, "user_push_preferences", "detail INTEGER NOT NULL DEFAULT 0", "detail")
+        _add_column(conn, "notification_outbox", "detail INTEGER NOT NULL DEFAULT 0", "detail")
+        _add_column(conn, "notification_outbox", "comment_id INTEGER", "comment_id")
         if version < 5:
             conn.execute("UPDATE notification_outbox SET status='cancelled', title_enc='' "
                          "WHERE channel='legacy' AND status IN ('pending','sending')")

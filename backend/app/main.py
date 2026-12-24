@@ -35,28 +35,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        task = None
-        if settings.notification_worker_enabled:
-            async def worker():
-                while True:
-                    try:
-                        await asyncio.to_thread(push_service.notification_tick, settings)
-                    except Exception:
-                        logger.exception("notification worker failed")
-                    await asyncio.sleep(max(10, settings.notification_poll_seconds))
+        async def worker():
+            while True:
+                try:
+                    await asyncio.to_thread(push_service.notification_tick, settings)
+                except Exception:
+                    logger.exception("notification worker failed")
+                await asyncio.sleep(max(10, settings.notification_poll_seconds))
 
-            async def receive():
-                sender, offset = None, 0
-                while True:
-                    try:
-                        sender, offset = await asyncio.to_thread(channels.poll, settings, cipher, sender, offset)
-                        if not sender:
-                            await asyncio.sleep(5)
-                    except Exception:
-                        logger.warning("Telegram 轮询失败，请检查网络、凭据和 Webhook 冲突")
-                        await asyncio.sleep(15)
+        async def receive():
+            sender, offset = None, 0
+            while True:
+                try:
+                    sender, offset = await asyncio.to_thread(channels.poll, settings, cipher, sender, offset)
+                    if not sender:
+                        await asyncio.sleep(5)
+                except Exception:
+                    logger.warning("Telegram 轮询失败，请检查网络、凭据和 Webhook 冲突")
+                    await asyncio.sleep(15)
 
-            task = asyncio.gather(worker(), receive())
+        task = asyncio.gather(worker(), receive()) if settings.notification_worker_enabled else asyncio.create_task(worker())
         try:
             yield
         finally:

@@ -6,6 +6,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.db import SCHEMA_VERSION
 from app.crypto import Cipher
 from app.main import create_app
 from app.migrations import migrate
@@ -94,7 +95,7 @@ def test_v1_database_migrates_and_still_logs_in(tmp_path):
     migrate(path)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
-    assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "6"
+    assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == str(SCHEMA_VERSION)
     assert "space_id" not in [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
     assert conn.execute("SELECT COUNT(*) FROM space_memberships").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM plan_participants WHERE plan_id=?", (plan_id,)).fetchone()[0] == 2
@@ -138,4 +139,29 @@ def test_v4_push_tables_upgrade_without_replaying_old_jobs(env):
     db = env.raw_db()
     assert tuple(db.execute("SELECT status,title_enc FROM notification_outbox").fetchone()) == ("cancelled", "")
     assert "channel" in [r[1] for r in db.execute("PRAGMA table_info(user_push_preferences)")]
+    db.close()
+
+
+def test_v6_preserves_subscriptions_without_enabling_body(env):
+    from support import setup_couple
+    setup_couple(env)
+    db = env.raw_db()
+    db.executescript("""
+        UPDATE schema_meta SET value='6' WHERE key='schema_version';
+        DROP TABLE inbox;
+        ALTER TABLE notification_outbox DROP COLUMN comment_id;
+        ALTER TABLE notification_outbox DROP COLUMN detail;
+        ALTER TABLE space_push_policies DROP COLUMN detail;
+        ALTER TABLE user_push_preferences DROP COLUMN detail;
+        ALTER TABLE lessons DROP COLUMN deleted_at;
+        INSERT INTO user_push_preferences(channel,space_id,user_id,category,enabled,include_title,updated_at)
+        VALUES ('telegram',1,1,'plan_action',1,1,'');
+    """)
+    db.close()
+    migrate(env.settings.db_path)
+    migrate(env.settings.db_path)
+    db = env.raw_db()
+    assert tuple(db.execute("SELECT enabled,include_title,detail FROM user_push_preferences").fetchone()) == (1,1,0)
+    assert db.execute("SELECT count(*) FROM inbox").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM lessons WHERE deleted_at IS NULL").fetchone()[0] == 32
     db.close()

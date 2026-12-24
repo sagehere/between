@@ -31,20 +31,43 @@ const itemsLoading = ref(false);
 const itemsError = ref("");
 const contentSearch = ref("");
 
+const selected = ref<string[]>([]);
+const batchBusy = ref(false);
+watch([kind, contentSearch, items], () => { selected.value = []; });
+
+async function batch(action: "show" | "hide" | "delete") {
+  if (batchBusy.value || !selected.value.length) return;
+  const ids = [...selected.value];
+  const builtins = items.value.filter(i => i.is_builtin && ids.includes(i.id)).length;
+  if (action === "delete" && !window.confirm(`确认从全站删除 ${ids.length} 项（含 ${builtins} 项内置内容）？所有空间都会受影响，删除后无法恢复。`)) return;
+  batchBusy.value = true;
+  try {
+    await post("/api/admin/content/" + kind.value + "/batch", {action, ids});
+    selected.value = [];
+    await Promise.all([loadItems(), loadOverview()]);
+    toast("已处理 " + ids.length + " 项", "success");
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  } finally {
+    batchBusy.value = false;
+  }
+}
+
 async function loadOverview() {
   overview.value = await get("/api/admin/overview");
 }
 
 async function loadItems() {
+  const requested = kind.value;
   itemsLoading.value = true;
   itemsError.value = "";
   try {
     const data = await get(`/api/admin/content/${kind.value}`);
-    items.value = data.items || [];
+    if (requested === kind.value) items.value = data.items || [];
   } catch (e: any) {
-    itemsError.value = errorMessage(e);
+    if (requested === kind.value) itemsError.value = errorMessage(e);
   } finally {
-    itemsLoading.value = false;
+    if (requested === kind.value) itemsLoading.value = false;
   }
 }
 
@@ -261,7 +284,7 @@ async function togglePublish(item: any) {
 
 async function removeItem(item: any) {
   const title = itemTitle(item, kind.value);
-  if (!window.confirm(`确定删除「${title}」吗？只有非内置内容可以删除；内置内容可以隐藏。`)) return;
+  if (!window.confirm(`确定删除${item.is_builtin ? "内置条目" : "条目"}「${title}」吗？此操作影响所有空间，删除后无法恢复。`)) return;
   try {
     await del(`/api/admin/content/${kind.value}/${item.id}`);
     toast("已删除。", "success");
@@ -534,6 +557,18 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
           </label>
           <button type="button" class="btn btn-primary btn-sm" @click="openCreate(kind)"><Icon name="plus" :size="15" /> 新增{{ currentKind.singular }}</button>
         </div>
+        <div v-if="!itemsLoading && !itemsError && filteredItems.length" class="row wrap mb-12">
+          <label class="inline-check"><input type="checkbox" :checked="selected.length===filteredItems.length"
+            @change="selected = selected.length===filteredItems.length ? [] : filteredItems.map(i=>i.id)" />
+            {{ contentSearch ? "全选筛选结果" : "全选" }}</label>
+          <template v-if="selected.length">
+            <span class="small">已选 {{ selected.length }} 项</span>
+            <button class="btn btn-ghost btn-sm" @click="selected=[]">取消选择</button>
+            <button class="btn btn-soft btn-sm" :disabled="batchBusy" @click="batch('show')">批量显示</button>
+            <button class="btn btn-soft btn-sm" :disabled="batchBusy" @click="batch('hide')">批量隐藏</button>
+            <button class="btn btn-rose btn-sm" :disabled="batchBusy" @click="batch('delete')">批量删除</button>
+          </template>
+        </div>
         <div v-if="itemsLoading" class="loading-line"><span class="spinner"></span> 正在读取内容…</div>
         <div v-else-if="itemsError" class="empty-state">
           <h3>内容暂时没有加载出来</h3>
@@ -549,6 +584,7 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
           <article v-for="item in filteredItems" :key="item.id" class="admin-row card-soft" :class="{ hidden: !item.is_published }">
             <div class="admin-row-main">
               <div class="row wrap">
+                <input type="checkbox" v-model="selected" :value="item.id" :aria-label="'选择'+itemTitle(item, kind)" />
                 <h3>{{ itemTitle(item, kind) }}</h3>
                 <span v-if="item.is_builtin" class="tag tag-lilac">内置</span>
                 <span v-if="item.ai_assisted" class="tag tag-rose">AI 辅助 · 已审核收录</span>
@@ -564,7 +600,7 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
             <div class="admin-row-actions">
               <button type="button" class="btn btn-ghost btn-sm" @click="openEdit(kind, item)"><Icon name="edit" :size="14" /> 编辑</button>
               <button type="button" class="btn btn-ghost btn-sm" @click="togglePublish(item)"><Icon :name="item.is_published ? 'eye-off' : 'eye'" :size="14" /> {{ item.is_published ? "隐藏" : "显示" }}</button>
-              <button v-if="!item.is_builtin" type="button" class="btn btn-rose btn-sm" @click="removeItem(item)"><Icon name="trash" :size="14" /> 删除</button>
+              <button type="button" class="btn btn-rose btn-sm" @click="removeItem(item)"><Icon name="trash" :size="14" /> 删除</button>
             </div>
           </article>
         </div>

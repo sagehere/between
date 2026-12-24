@@ -189,7 +189,7 @@ def comment(sid: int, body: Message, user=User, db=DB, cipher=Key):
         (uid,user["space_id"],snap["created_at"])).fetchone()]
     enqueue_event(db,cipher,space_id=user["space_id"],event_type="diary_reply" if body.parent else "diary_comment",
                   category="shared_record",actor_id=user["id"],resource_type="record",resource_id=str(sid),
-                  dedupe_key=f"comment:{cur.lastrowid}",recipients=recipients)
+                  comment_id=cur.lastrowid, dedupe_key=f"comment:{cur.lastrowid}",recipients=recipients)
     db.commit()
 
 
@@ -200,6 +200,7 @@ def remove(sid: int, cid: int, user=User, db=DB):
                      (cid,sid,user["id"],snap["author_id"],user["id"]))
     if not cur.rowcount:
         raise HTTPException(403)
+    db.execute("UPDATE notification_outbox SET status='cancelled' WHERE comment_id=? AND status IN ('pending','sending')", (cid,))
     db.commit()
 
 
