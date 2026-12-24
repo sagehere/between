@@ -4,6 +4,11 @@ import { useRoute, useRouter } from "vue-router";
 import { del, errorMessage, get, post, put } from "../api";
 import { toast } from "../store";
 import { EVENT_FLAG_LABELS, excerpt, formatDate, formatDateTimeShort, formatDay } from "../utils";
+import {photoUrl} from "../journal"
+import DiaryEditor from "../components/DiaryEditor.vue"
+import JournalRead from "../components/JournalRead.vue"
+import Discussion from "../components/Discussion.vue"
+import Moments from "../components/Moments.vue"
 import Icon from "../components/Icon.vue";
 
 type RecordTab = "timeline" | "diary" | "reviews" | "badges";
@@ -84,7 +89,7 @@ function timelineIcon(item: any): string {
 }
 
 async function revokeSnapshot(id: number, reload: () => Promise<void>) {
-  if (!window.confirm("撤回这条分享后，伴侣将不再能在共同时间线看到它。确定撤回吗？")) return;
+  if (!window.confirm("撤回这条分享后，空间成员将不再能在共同时间线看到它。确定撤回吗？")) return;
   try {
     await del(`/api/snapshots/${id}`);
     toast("已撤回这条分享。", "success");
@@ -102,9 +107,17 @@ const diaryError = ref("");
 const activeId = ref<number | null>(null);
 const isNew = ref(false);
 const editorMode = ref<"read" | "edit">("read");
-const editTitle = ref("");
-const editContent = ref("");
-const savingDiary = ref(false);
+const pictures=ref<number[]>([]), fields=ref<string[]>([]), discussion=ref(true);
+const labels={mood:"心情",weather:"天气",tags:"标签",date:"日期"}
+const shared=computed(()=>{
+ const meta=currentEntry.value?.extra||{}
+ return {
+   ...Object.fromEntries(fields.value.map(k=>[k,meta[k]])),
+   photos:(meta.photos||[]).filter(p=>pictures.value.includes(p.id)),
+   html:previewMode.value==="full"?meta.html:"",
+   title:currentEntry.value?.title
+ }
+})
 const selectedText = ref("");
 const readingRef = ref<HTMLElement | null>(null);
 const previewOpen = ref(false);
@@ -145,55 +158,13 @@ function startNewDiary() {
   activeId.value = null;
   isNew.value = true;
   editorMode.value = "edit";
-  editTitle.value = "";
-  editContent.value = "";
   selectedText.value = "";
 }
-
-function startEdit() {
-  if (!currentEntry.value) return;
-  editTitle.value = currentEntry.value.title;
-  editContent.value = currentEntry.value.content;
-  editorMode.value = "edit";
-  selectedText.value = "";
-}
-
-function cancelEdit() {
-  if (isNew.value) {
-    isNew.value = false;
-    editorMode.value = "read";
-    return;
-  }
-  if (currentEntry.value) {
-    editTitle.value = currentEntry.value.title;
-    editContent.value = currentEntry.value.content;
-  }
-  editorMode.value = "read";
-}
-
-async function saveDiary() {
-  if (savingDiary.value) return;
-  if (!editContent.value.trim()) {
-    toast("日记内容不能为空。", "error");
-    return;
-  }
-  savingDiary.value = true;
-  try {
-    const payload = { title: editTitle.value.trim(), content: editContent.value.trim() };
-    let saved: any;
-    if (isNew.value || activeId.value === null) saved = await post("/api/diary", payload);
-    else saved = await put(`/api/diary/${activeId.value}`, payload);
-    await loadDiary();
-    activeId.value = saved.id;
-    isNew.value = false;
-    editorMode.value = "read";
-    selectedText.value = "";
-    toast("日记已保存，仍然只有你能看到。", "success");
-  } catch (e: any) {
-    toast(errorMessage(e), "error");
-  } finally {
-    savingDiary.value = false;
-  }
+function startEdit(){editorMode.value="edit";selectedText.value=""}
+function cancelEdit(){editorMode.value="read";isNew.value=false}
+async function saved(id:number){
+ cancelEdit();activeId.value=id;await loadDiary()
+ toast("日记已保存，仅自己可见","success")
 }
 
 async function deleteDiary() {
@@ -225,10 +196,13 @@ async function openPreview(mode: "full" | "excerpt") {
     return;
   }
   try {
+    const entry=currentEntry.value;
     const data = await post(`/api/diary/${currentEntry.value.id}/share/preview`, {
       mode,
       text: mode === "excerpt" ? selectedText.value : null,
     });
+    if(currentEntry.value!==entry)return;
+    pictures.value=[];fields.value=[];discussion.value=true
     previewText.value = data.text;
     previewMode.value = mode;
     previewOpen.value = true;
@@ -242,7 +216,8 @@ async function confirmShare() {
   sharing.value = true;
   try {
     await post(`/api/diary/${currentEntry.value.id}/share`, {
-      mode: previewMode.value,
+      mode: previewMode.value, photos:pictures.value,fields:fields.value,discussion:discussion.value,
+      version:currentEntry.value.updated_at,
       text: previewText.value,
     });
     previewOpen.value = false;
@@ -311,7 +286,7 @@ watch(
   },
 );
 watch(tab, loadActive);
-onMounted(loadActive);
+onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiary()});
 </script>
 
 <template>
@@ -320,7 +295,7 @@ onMounted(loadActive);
       <div>
         <p class="eyebrow">一起走过的路</p>
         <h1 class="page-title">记录</h1>
-        <p class="page-sub">私人日记、共同时间线、选择性分享的复盘与共同里程碑。只有主动分享的内容才会出现在两个人的共同空间。</p>
+        <p class="page-sub">私人日记、共同时间线、选择性分享的复盘与共同里程碑。只有主动分享的内容才会出现在共同空间。</p>
       </div>
     </div>
 
@@ -354,7 +329,7 @@ onMounted(loadActive);
               <div class="timeline-marker"><Icon :name="timelineIcon(item)" :size="17" /></div>
               <div class="timeline-card card-soft">
                 <div class="row between wrap">
-                  <span class="timeline-kind">{{ item.type === "plan_event" ? "探索计划" : item.type === "snapshot" ? "日记分享" : item.type === "shared_review" ? "复盘分享" : "纪念徽章" }}</span>
+                  <span class="timeline-kind">{{ item.type === "plan_event" ? "探索计划" : item.type === "snapshot" ? "日记分享" : item.type === "shared_review" ? "复盘分享" : item.type === "moment" ? "里程碑" : "纪念徽章" }}</span>
                   <small class="faint">{{ formatDateTimeShort(item.date) }}</small>
                 </div>
 
@@ -364,10 +339,15 @@ onMounted(loadActive);
                   <RouterLink :to="`/plans/${item.plan_id}`" class="timeline-link">查看计划 <Icon name="arrow-right" :size="13" /></RouterLink>
                 </template>
 
+                <template v-else-if="item.type === 'moment'">
+                  <strong>{{item.label}}</strong><p class="pre-wrap">{{item.description}}</p>
+                  <button class="link" @click="setTab('badges')">查看里程碑</button>
+                </template>
                 <template v-else-if="item.type === 'snapshot'">
                   <p class="timeline-label">{{ item.label }}</p>
-                  <blockquote class="quote timeline-quote">{{ item.text }}</blockquote>
-                  <button v-if="item.can_revoke" type="button" class="btn btn-ghost btn-sm mt-8" @click="revokeSnapshot(item.id, loadTimeline)"><Icon name="trash" :size="14" /> 撤回这条分享</button>
+                  <JournalRead :text="item.text" :extra="item.extra" :share="item.snapshot_id"/>
+                  <Discussion :item="item"/>
+                  <button v-if="item.can_revoke" type="button" class="btn btn-ghost btn-sm mt-8" @click="revokeSnapshot(item.snapshot_id, loadTimeline)"><Icon name="trash" :size="14" /> 撤回这条分享</button>
                 </template>
 
                 <template v-else-if="item.type === 'shared_review'">
@@ -402,7 +382,7 @@ onMounted(loadActive);
     <section v-if="tab === 'diary'" class="tab-panel" role="tabpanel">
       <div class="notice notice-lilac mb-14">
         <Icon name="lock" :size="18" />
-        <div><strong>个人日记默认仅本人可见。</strong> 分享时先预览，确认后只把当时的整篇或选中的片段复制到共同时间线；此后修改原文不会更新已分享的副本。分享给伴侣不会自动授权 AI。</div>
+        <div><strong>个人日记默认仅本人可见。</strong> 分享时先预览，确认后只把当时的整篇或选中的片段复制到共同时间线；此后修改原文不会更新已分享的副本。分享给空间成员不会自动授权 AI。</div>
       </div>
       <div v-if="diaryLoading && diaryItems.length === 0 && diarySnapshots.length === 0" class="loading-line"><span class="spinner"></span> 正在打开你的日记本…</div>
       <div v-else-if="diaryError" class="empty-state">
@@ -412,7 +392,7 @@ onMounted(loadActive);
         <button type="button" class="btn btn-primary btn-sm" @click="loadDiary">重新加载</button>
       </div>
       <template v-else>
-        <div class="diary-layout">
+        <div :class="['diary-layout',{reading:hasEditor}]">
           <aside class="diary-side">
             <button type="button" class="btn btn-primary btn-block" @click="startNewDiary"><Icon name="plus" :size="16" /> 写一篇新日记</button>
             <div v-if="diaryItems.length === 0" class="diary-empty-list">
@@ -428,7 +408,7 @@ onMounted(loadActive);
                 :class="{ active: activeId === entry.id && !isNew }"
                 @click="openEntry(entry)"
               >
-                <strong>{{ entry.title || "无标题日记" }}</strong>
+                <strong>{{entry.extra?.favorite?'★ ':''}}{{ entry.title || "无标题日记" }}</strong>
                 <span class="small faint">{{ formatDateTimeShort(entry.updated_at) }}</span>
                 <p>{{ excerpt(entry.content, 46) }}</p>
               </button>
@@ -436,31 +416,14 @@ onMounted(loadActive);
           </aside>
 
           <div class="diary-main">
+            <button v-if="hasEditor" class="link back-list" @click="cancelEdit();activeId=null">← 日记列表</button>
             <div v-if="!hasEditor" class="empty-state diary-welcome">
               <div class="empty-icon"><Icon name="feather" :size="26" /></div>
               <h3>这里只属于你</h3>
               <p>可以写今天的感受、一次体验后最想记住的瞬间，或者任何不想立刻说出口的话。选择左边的一篇日记继续阅读，或写一篇新的。</p>
             </div>
 
-            <template v-else-if="editorMode === 'edit'">
-              <div class="diary-editor card">
-                <label class="field">
-                  <span class="label">标题 <small>可选</small></span>
-                  <input v-model="editTitle" type="text" maxlength="100" placeholder="给这篇日记起个名字…" />
-                </label>
-                <label class="field mt-12">
-                  <span class="label">正文 <small>仅自己可见</small></span>
-                  <textarea v-model="editContent" rows="12" maxlength="30000" placeholder="写下此刻想记下的一切。不必完整，也不必写得好看。"></textarea>
-                </label>
-                <div class="diary-editor-actions">
-                  <button type="button" class="btn btn-ghost" :disabled="savingDiary" @click="cancelEdit">取消</button>
-                  <button type="button" class="btn btn-primary" :disabled="savingDiary" @click="saveDiary">
-                    <span v-if="savingDiary" class="spinner"></span><Icon v-else name="save" :size="16" /> 保存日记
-                  </button>
-                </div>
-              </div>
-            </template>
-
+            <DiaryEditor v-else-if="editorMode==='edit'" :key="activeId||0" :entry="currentEntry" @saved="saved" @cancel="cancelEdit"/>
             <template v-else-if="currentEntry">
               <article class="diary-read-card card">
                 <header class="diary-read-head">
@@ -474,11 +437,11 @@ onMounted(loadActive);
                   </div>
                 </header>
                 <div ref="readingRef" class="diary-reading" @mouseup="captureSelection" @touchend="captureSelection" @keyup="captureSelection">
-                  {{ currentEntry.content }}
+                  <JournalRead :text="currentEntry.content" :extra="currentEntry.extra"/>
                 </div>
                 <div class="diary-share-panel">
-                  <p class="eyebrow"><Icon name="share" :size="14" /> 选择性分享给伴侣</p>
-                  <p class="small muted">用鼠标或长按在正文中选中想分享的文字，或分享整篇。分享前一定会先预览伴侣将看到的内容。</p>
+                  <p class="eyebrow"><Icon name="share" :size="14" /> 选择性分享给空间成员</p>
+                  <p class="small muted">用鼠标或长按在正文中选中想分享的文字，或分享整篇。分享前一定会先预览空间成员将看到的内容。</p>
                   <div v-if="selectedText" class="selected-preview">
                     <span class="small gold">已选中 {{ selectedText.length }} 个字符</span>
                     <p>{{ excerpt(selectedText, 120) }}</p>
@@ -506,7 +469,7 @@ onMounted(loadActive);
                 <span class="small muted">{{ formatDateTimeShort(snap.created_at) }} · {{ snap.kind === "diary_full" ? "整篇" : "片段" }}</span>
                 <button type="button" class="btn btn-ghost btn-sm" @click="revokeSnapshot(snap.id, loadDiary)"><Icon name="trash" :size="13" /> 撤回分享</button>
               </div>
-              <p class="quote mt-8">{{ snap.text }}</p>
+              <JournalRead :text="snap.text" :extra="snap.extra" :share="snap.id"/><Discussion :item="snap"/>
             </div>
           </div>
         </section>
@@ -515,7 +478,7 @@ onMounted(loadActive);
 
     <!-- ================= reviews list ================= -->
     <section v-if="tab === 'reviews'" class="tab-panel" role="tabpanel">
-      <div class="notice notice-lilac mb-14"><Icon name="eye" :size="18" /><div>复盘由你们各自独立填写。每一项都由作者本人决定是否分享；未分享的评分不计入平均分，也不会出现在伴侣视图、时间线或徽章中。</div></div>
+      <div class="notice notice-lilac mb-14"><Icon name="eye" :size="18" /><div>复盘由你们各自独立填写。每一项都由作者本人决定是否分享；未分享的评分不计入平均分，也不会出现在空间成员视图、时间线或徽章中。</div></div>
       <div v-if="plansLoading && !plansData" class="loading-line"><span class="spinner"></span> 正在整理复盘…</div>
       <div v-else-if="plansError" class="empty-state">
         <div class="empty-icon"><Icon name="alert" :size="24" /></div>
@@ -541,12 +504,13 @@ onMounted(loadActive);
           </div>
           <Icon name="chevron-right" :size="18" />
         </RouterLink>
-        <p class="small faint text-center mt-16">点击任意一份结束的计划，即可填写或回看自己的复盘，并查看伴侣愿意分享的部分。</p>
+        <p class="small faint text-center mt-16">点击任意一份结束的计划，即可填写或回看自己的复盘，并查看空间成员愿意分享的部分。</p>
       </div>
     </section>
 
     <!-- ================= badges ================= -->
     <section v-if="tab === 'badges'" class="tab-panel" role="tabpanel">
+      <Moments/>
       <div v-if="milestonesLoading && !milestones" class="loading-line"><span class="spinner"></span> 正在擦亮纪念徽章…</div>
       <div v-else-if="milestonesError" class="empty-state">
         <div class="empty-icon"><Icon name="alert" :size="24" /></div>
@@ -586,20 +550,32 @@ onMounted(loadActive);
 
     <!-- share preview modal -->
     <Teleport to="body">
-      <div v-if="previewOpen" class="modal-backdrop" @click.self="previewOpen = false">
+      <div v-if="previewOpen && currentEntry" class="modal-backdrop" @click.self="previewOpen = false">
         <div class="modal-card preview-modal" role="dialog" aria-modal="true" aria-label="确认分享预览">
           <div class="modal-head">
             <div>
               <p class="eyebrow">确认分享</p>
               <h2 class="sheet-title">{{ previewMode === "full" ? "分享整篇日记" : "分享选中的文字" }}</h2>
-              <p class="sheet-sub">以下是伴侣将看到的全部文字。确认后会以当时的副本保存到共同时间线，之后修改原文不会更新它。</p>
+              <p class="sheet-sub">以下是空间成员将看到的全部文字。确认后会以当时的副本保存到共同时间线，之后修改原文不会更新它。</p>
             </div>
             <button type="button" class="btn btn-icon" aria-label="关闭预览" @click="previewOpen = false"><Icon name="x" :size="17" /></button>
           </div>
           <div class="modal-body">
-            <p class="small faint mb-8">伴侣将看到：</p>
-            <blockquote class="quote preview-text">{{ previewText }}</blockquote>
-            <p class="small faint mt-12"><Icon name="shield" :size="12" /> 分享给伴侣不会自动允许 AI 使用这段文字。</p>
+            <p class="small faint mb-8">空间成员将看到以下内容</p>
+            <JournalRead :text="previewText" :extra="shared"/>
+            <hr>
+            <p>选择要分享的照片（默认不选）</p>
+            <div class="row wrap">
+              <label v-for="p in currentEntry.extra?.photos" :key="p.id">
+                <input type="checkbox" v-model="pictures" :value="p.id">
+                <img width="70" :src="photoUrl(p.id)" :alt="p.caption||'照片'">{{p.caption}}
+              </label>
+            </div>
+            <div class="row wrap">
+             <template v-for="(label,key) in labels" :key="key"><label v-if="currentEntry.extra?.[key]"><input type="checkbox" :value="key" v-model="fields">{{label}}</label></template>
+             <label><input type="checkbox" v-model="discussion">允许评论</label>
+            </div>
+            <p class="small faint mt-12"><Icon name="shield" :size="12" /> 分享给空间成员不会自动允许 AI 使用这段文字。</p>
           </div>
           <div class="modal-foot">
             <button type="button" class="btn btn-ghost" :disabled="sharing" @click="previewOpen = false">取消</button>
@@ -622,29 +598,29 @@ onMounted(loadActive);
 .timeline { position: relative; }
 .timeline-day { margin-bottom: 20px; }
 .timeline-day-label { display: flex; align-items: center; gap: 10px; margin: 0 4px 10px; font-family: var(--font-serif); font-size: 14px; color: var(--gold); letter-spacing: 0.06em; }
-.timeline-day-label::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(245, 206, 134, 0.25), transparent); }
+.timeline-day-label::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(113, 76, 177, 0.25), transparent); }
 .timeline-day-items { display: flex; flex-direction: column; gap: 11px; position: relative; padding-left: 8px; }
 .timeline-item { display: flex; gap: 12px; position: relative; }
-.timeline-item::before { content: ""; position: absolute; left: 16px; top: 34px; bottom: -12px; width: 1px; background: linear-gradient(180deg, rgba(188, 179, 240, 0.22), transparent); }
+.timeline-item::before { content: ""; position: absolute; left: 16px; top: 34px; bottom: -12px; width: 1px; background: linear-gradient(180deg, rgba(135, 102, 195, 0.22), transparent); }
 .timeline-item:last-child::before { display: none; }
-.timeline-marker { width: 33px; height: 33px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--gold); background: #211d49; border: 1px solid rgba(245, 206, 134, 0.24); box-shadow: 0 0 18px rgba(245, 206, 134, 0.1); z-index: 1; }
-.timeline-item.type-snapshot .timeline-marker { color: #e6c1ff; border-color: rgba(188, 179, 240, 0.3); }
-.timeline-item.type-shared_review .timeline-marker { color: #ffc5d1; border-color: rgba(243, 163, 181, 0.3); }
+.timeline-marker { width: 33px; height: 33px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--gold); background: var(--night-2); border: 1px solid rgba(113, 76, 177, 0.24); box-shadow: 0 0 18px rgba(113, 76, 177, 0.1); z-index: 1; }
+.timeline-item.type-snapshot .timeline-marker { color: var(--ink); border-color: rgba(135, 102, 195, 0.3); }
+.timeline-item.type-shared_review .timeline-marker { color: var(--danger); border-color: rgba(243, 163, 181, 0.3); }
 .timeline-item.type-badge .timeline-marker { color: #2b1c0d; background: linear-gradient(135deg, #ffe7b0, #e1b265); border-color: transparent; }
 .timeline-card { flex: 1; min-width: 0; padding: 13px 15px; background: rgba(255, 255, 255, 0.035); }
 .timeline-kind { font-size: 10.5px; letter-spacing: 0.14em; color: var(--faint); }
-.timeline-label { margin: 5px 0 0; font-family: var(--font-serif); font-size: 15.5px; line-height: 1.55; color: #f8efdf; }
+.timeline-label { margin: 5px 0 0; font-family: var(--font-serif); font-size: 15.5px; line-height: 1.55; color: var(--ink); }
 .timeline-quote { margin-top: 8px; }
 .timeline-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 9px; color: var(--gold); font-size: 12px; }
 .timeline-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .timeline-review-entries { display: grid; gap: 7px; margin-top: 9px; }
 .timeline-review-entry { padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.06); background: rgba(0, 0, 0, 0.14); }
-.timeline-entry-label { display: block; margin-bottom: 3px; font-size: 11px; color: #ffd6df; letter-spacing: 0.03em; }
+.timeline-entry-label { display: block; margin-bottom: 3px; font-size: 11px; color: var(--gold); letter-spacing: 0.03em; }
 .timeline-scale { display: flex; align-items: baseline; gap: 3px; }
-.timeline-scale strong { font-family: Georgia, serif; font-size: 22px; font-weight: 500; color: #fff0d1; }
+.timeline-scale strong { font-family: Georgia, serif; font-size: 22px; font-weight: 500; color: var(--gold); }
 .timeline-scale span { font-size: 11px; color: var(--faint); }
 .badge-timeline-row { display: flex; align-items: center; gap: 12px; margin-top: 7px; }
-.badge-emblem { width: 52px; height: 52px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--gold); background: radial-gradient(circle at 35% 28%, rgba(255, 231, 176, 0.28), rgba(245, 206, 134, 0.06) 70%); border: 1px solid rgba(245, 206, 134, 0.32); box-shadow: 0 0 24px rgba(245, 206, 134, 0.14); }
+.badge-emblem { width: 52px; height: 52px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--gold); background: radial-gradient(circle at 35% 28%, rgba(255, 231, 176, 0.28), rgba(113, 76, 177, 0.06) 70%); border: 1px solid rgba(113, 76, 177, 0.32); box-shadow: 0 0 24px rgba(113, 76, 177, 0.14); }
 .badge-emblem.small { width: 43px; height: 43px; }
 
 /* diary */
@@ -653,26 +629,31 @@ onMounted(loadActive);
 .diary-side { display: flex; flex-direction: column; gap: 10px; }
 .diary-list { display: flex; flex-direction: column; gap: 6px; max-height: 480px; overflow-y: auto; padding-right: 3px; }
 .diary-list-item { text-align: left; padding: 11px 12px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); transition: all 0.18s ease; width: 100%; }
-.diary-list-item:hover { border-color: rgba(188, 179, 240, 0.3); }
-.diary-list-item.active { border-color: rgba(245, 206, 134, 0.36); background: rgba(245, 206, 134, 0.055); }
-.diary-list-item strong { display: block; font-family: var(--font-serif); font-weight: 500; font-size: 14px; color: #f8eedf; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diary-list-item:hover { border-color: rgba(135, 102, 195, 0.3); }
+.diary-list-item.active { border-color: rgba(113, 76, 177, 0.36); background: rgba(113, 76, 177, 0.055); }
+.diary-list-item strong { display: block; font-family: var(--font-serif); font-weight: 500; font-size: 14px; color: var(--ink); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diary-list-item .small { display: block; font-size: 10.5px; margin-top: 1px; }
 .diary-list-item p { margin: 5px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.55; }
-.diary-empty-list { text-align: center; padding: 24px 12px; color: var(--faint); font-size: 12px; line-height: 1.7; border: 1px dashed rgba(188, 179, 240, 0.18); border-radius: 16px; }
+.diary-empty-list { text-align: center; padding: 24px 12px; color: var(--faint); font-size: 12px; line-height: 1.7; border: 1px dashed rgba(135, 102, 195, 0.18); border-radius: 16px; }
 .diary-empty-list .icon { color: var(--gold); margin-bottom: 4px; opacity: 0.8; }
-.diary-main { min-width: 0; }
+.diary-main,.diary-side { min-width:0 }
+.back-list{display:none}
+@media(max-width:759px){
+ .diary-layout.reading .diary-side,.diary-layout:not(.reading) .diary-main{display:none}
+ .back-list{display:block;margin-bottom:12px}
+}
 .diary-welcome { padding: 44px 22px; }
 .diary-editor { padding: 18px; }
 .diary-editor-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 13px; flex-wrap: wrap; }
 .diary-read-card { padding: 20px; }
 .diary-read-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 13px; }
-.diary-read-title { margin: 0 0 4px; font-family: var(--font-serif); font-size: 23px; font-weight: 600; color: #fff5e4; line-height: 1.4; letter-spacing: 0.02em; overflow-wrap: anywhere; }
-.diary-reading { padding: 15px 16px; border-radius: 15px; border: 1px solid var(--line); background: rgba(7, 7, 24, 0.38); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-serif); line-height: 1.95; font-size: 15px; color: #eee7fb; user-select: text; -webkit-user-select: text; cursor: text; }
+.diary-read-title { margin: 0 0 4px; font-family: var(--font-serif); font-size: 23px; font-weight: 600; color: var(--gold); line-height: 1.4; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.diary-reading { padding: 15px 16px; border-radius: 15px; border: 1px solid var(--line); background: var(--card); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-serif); line-height: 1.95; font-size: 15px; color: var(--ink); user-select: text; -webkit-user-select: text; cursor: text; }
 .diary-share-panel { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .diary-share-panel .eyebrow { margin-bottom: 5px; }
 .diary-share-panel > p.small { margin: 0 0 10px; line-height: 1.7; }
-.selected-preview { padding: 10px 12px; border-radius: 13px; border: 1px solid rgba(245, 206, 134, 0.25); background: rgba(245, 206, 134, 0.055); margin-bottom: 10px; }
-.selected-preview p { margin: 4px 0 5px; font-size: 12px; color: #e8e0f5; line-height: 1.7; }
+.selected-preview { padding: 10px 12px; border-radius: 13px; border: 1px solid rgba(113, 76, 177, 0.25); background: rgba(113, 76, 177, 0.055); margin-bottom: 10px; }
+.selected-preview p { margin: 4px 0 5px; font-size: 12px; color: var(--ink); line-height: 1.7; }
 .diary-share-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .diary-shared-section { margin-top: 22px; }
 .diary-shared-list { display: grid; gap: 9px; }
@@ -684,13 +665,13 @@ onMounted(loadActive);
 /* review list */
 .review-plan-list { display: grid; gap: 9px; }
 .review-plan-card { display: flex; align-items: center; gap: 12px; padding: 14px 15px; transition: border-color 0.2s ease, background 0.2s ease; }
-.review-plan-card:hover { border-color: rgba(188, 179, 240, 0.3); background: rgba(255, 255, 255, 0.05); }
-.review-plan-card h3 { margin: 0; font-family: var(--font-serif); font-size: 16px; font-weight: 500; color: #f8efdf; line-height: 1.5; }
+.review-plan-card:hover { border-color: rgba(135, 102, 195, 0.3); background: rgba(255, 255, 255, 0.05); }
+.review-plan-card h3 { margin: 0; font-family: var(--font-serif); font-size: 16px; font-weight: 500; color: var(--ink); line-height: 1.5; }
 .review-plan-card > .icon { color: var(--faint); flex: none; }
 
 /* badges */
-.milestone-hero { display: flex; gap: 18px; justify-content: space-between; align-items: center; flex-wrap: wrap; padding: 21px; margin-bottom: 14px; border-color: rgba(245, 206, 134, 0.25); background: radial-gradient(420px 200px at 90% 0%, rgba(245, 206, 134, 0.12), transparent 70%), linear-gradient(155deg, rgba(54, 42, 80, 0.68), rgba(22, 19, 54, 0.88)); }
-.milestone-hero h2 { margin: 0 0 6px; font-family: var(--font-serif); font-size: clamp(21px, 4vw, 26px); font-weight: 600; color: #fff3db; line-height: 1.45; letter-spacing: 0.02em; }
+.milestone-hero { display: flex; gap: 18px; justify-content: space-between; align-items: center; flex-wrap: wrap; padding: 21px; margin-bottom: 14px; border-color: rgba(113, 76, 177, 0.25); background: var(--card); }
+.milestone-hero h2 { margin: 0 0 6px; font-family: var(--font-serif); font-size: clamp(21px, 4vw, 26px); font-weight: 600; color: var(--gold); line-height: 1.45; letter-spacing: 0.02em; }
 .milestone-hero p { margin: 0; line-height: 1.75; max-width: 52ch; }
 .milestone-stats { display: flex; gap: 18px; flex-wrap: wrap; }
 .milestone-stats div { display: flex; flex-direction: column; align-items: center; min-width: 66px; }
@@ -699,9 +680,9 @@ onMounted(loadActive);
 .badge-grid { display: grid; gap: 10px; grid-template-columns: 1fr; }
 @media (min-width: 640px) { .badge-grid { grid-template-columns: 1fr 1fr; } }
 .badge-card { display: flex; gap: 13px; align-items: flex-start; padding: 16px; border-radius: 20px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); opacity: 0.68; transition: opacity 0.2s ease, border-color 0.2s ease; }
-.badge-card.earned { opacity: 1; border-color: rgba(245, 206, 134, 0.26); background: linear-gradient(155deg, rgba(63, 49, 74, 0.62), rgba(24, 21, 56, 0.85)); box-shadow: 0 10px 30px rgba(3, 4, 18, 0.2); }
+.badge-card.earned { opacity: 1; border-color: rgba(113, 76, 177, 0.26); background: var(--card); box-shadow: 0 10px 30px rgba(3, 4, 18, 0.2); }
 .badge-card:not(.earned) .badge-emblem { filter: grayscale(1); opacity: 0.45; box-shadow: none; }
-.badge-card h3 { margin: 0; font-family: var(--font-serif); font-size: 17px; font-weight: 500; color: #fbf1e0; line-height: 1.5; }
+.badge-card h3 { margin: 0; font-family: var(--font-serif); font-size: 17px; font-weight: 500; color: var(--gold); line-height: 1.5; }
 .badge-card p { margin: 5px 0 5px; font-size: 12px; color: var(--muted); line-height: 1.7; }
 .badge-card small { font-size: 10.5px; color: var(--gold); letter-spacing: 0.03em; }
 @media (max-width: 759px) {

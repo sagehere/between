@@ -43,19 +43,8 @@ async function createSpace() {
 
 async function acceptCode() {
   if (!inviteCode.value.trim()) return;
-  const token = inviteCode.value.trim().split("/").filter(Boolean).pop() || "";
-  busy.value = true;
-  try {
-    const data = await post(`/api/invitations/${token}/accept`, {});
-    await refreshMe();
-    inviteCode.value = "";
-    toast(`已加入「${data.space.name}」`, "success");
-    await router.push(`/s/${data.space.id}/home`);
-  } catch (e: any) {
-    toast(errorMessage(e), "error");
-  } finally {
-    busy.value = false;
-  }
+  const token = inviteCode.value.trim().split(/[?#]/)[0].split("/").filter(Boolean).pop();
+  if (token) await router.push("/join/"+encodeURIComponent(token));
 }
 
 const links = reactive<Record<string, string>>({});
@@ -104,6 +93,9 @@ async function signOut() {
 }
 
 onMounted(async () => {
+  const target = document.getElementById(router.currentRoute.value.hash.slice(1));
+  target?.querySelector("input")?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "center" });
   await refreshMe();
   await loadPush();
 });
@@ -119,7 +111,7 @@ onMounted(async () => {
       </div>
     </header>
 
-    <section class="card mb-16">
+    <section id="spaces" class="card mb-16">
       <div class="section-head">
         <div><p class="eyebrow">我的空间</p><h2>创建、加入与切换</h2></div>
       </div>
@@ -133,7 +125,7 @@ onMounted(async () => {
     </section>
 
     <div class="account-grid">
-      <section class="card">
+      <section id="create" class="card">
         <p class="eyebrow">创建空间</p>
         <form class="auth-form" @submit.prevent="createSpace">
           <label class="field"><span class="label">空间名称</span><input v-model="spaceName" maxlength="40" placeholder="例如：周末同好会" /></label>
@@ -141,10 +133,10 @@ onMounted(async () => {
           <button class="btn btn-primary" :disabled="busy">创建空间</button>
         </form>
       </section>
-      <section class="card">
-        <p class="eyebrow">接受邀请</p>
+      <section id="join" class="card">
+        <p class="eyebrow">加入空间 · 接受邀请</p>
         <label class="field"><span class="label">邀请链接或邀请码</span><input v-model="inviteCode" placeholder="粘贴完整的邀请链接或邀请码" /></label>
-        <button class="btn btn-primary mt-12" :disabled="busy || !inviteCode.trim()" @click="acceptCode">检查并加入</button>
+        <button class="btn btn-primary mt-12" :disabled="busy || !inviteCode.trim()" @click="acceptCode">查看邀请</button>
         <p class="small faint mt-12">加入前会再次确认空间名称、人数，以及加入后看不到旧历史。</p>
       </section>
     </div>

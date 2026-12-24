@@ -94,7 +94,7 @@ def test_v1_database_migrates_and_still_logs_in(tmp_path):
     migrate(path)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
-    assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "5"
+    assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "6"
     assert "space_id" not in [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
     assert conn.execute("SELECT COUNT(*) FROM space_memberships").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM plan_participants WHERE plan_id=?", (plan_id,)).fetchone()[0] == 2

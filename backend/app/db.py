@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -265,6 +265,7 @@ CREATE TABLE IF NOT EXISTS review_values (
 );
 
 CREATE TABLE IF NOT EXISTS diary_entries (
+    extra_enc TEXT,
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -275,6 +276,7 @@ CREATE TABLE IF NOT EXISTS diary_entries (
 );
 
 CREATE TABLE IF NOT EXISTS shared_snapshots (
+    extra_enc TEXT, discussion INTEGER DEFAULT 0,
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -283,6 +285,25 @@ CREATE TABLE IF NOT EXISTS shared_snapshots (
     text_enc TEXT NOT NULL,
     created_at TEXT NOT NULL,
     revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS photos (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, space_id INTEGER REFERENCES spaces ON DELETE CASCADE,
+ owner INTEGER REFERENCES users ON DELETE CASCADE, created TEXT, attached INTEGER DEFAULT 0, data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS comments (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, snapshot INTEGER REFERENCES shared_snapshots ON DELETE CASCADE,
+ author INTEGER REFERENCES users ON DELETE CASCADE, parent INTEGER REFERENCES comments ON DELETE SET NULL,
+ body TEXT NOT NULL, created TEXT
+);
+CREATE INDEX IF NOT EXISTS comments_snapshot ON comments(snapshot);
+CREATE TABLE IF NOT EXISTS moments (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, space_id INTEGER REFERENCES spaces ON DELETE CASCADE,
+ owner INTEGER REFERENCES users ON DELETE CASCADE, created TEXT, revision INTEGER DEFAULT 1, data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS diary_drafts (
+ space_id INTEGER REFERENCES spaces ON DELETE CASCADE, owner INTEGER REFERENCES users ON DELETE CASCADE,
+ joined TEXT, entry INTEGER, data TEXT NOT NULL, PRIMARY KEY(space_id,owner,joined,entry)
 );
 
 CREATE TABLE IF NOT EXISTS revisit_marks (

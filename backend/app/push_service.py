@@ -52,6 +52,8 @@ EVENT_LABELS = {
     "plan_cancelled": "计划已取消",
     "plan_ended": "计划已结束",
     "plan_reminder": "你参与的计划即将开始",
+    "diary_comment": "你的日记收到新评论",
+    "diary_reply": "日记评论有新回复",
     "snapshot_shared": "有人分享了新的共同记录",
     "member_joined": "有成员加入了空间",
     "member_left": "有成员离开了空间",
@@ -363,6 +365,11 @@ def dispatch_pending(
                 or not policy["allowed"]
                 or pref is None or not pref["enabled"]
                 or not binding or not binding["active"]
+                or (row["resource_type"] == "record" and row["resource_id"] and not db.execute(
+                    """SELECT 1 FROM shared_snapshots s JOIN space_memberships m ON m.space_id=s.space_id
+                       WHERE s.id=? AND s.space_id=? AND m.user_id=? AND m.left_at IS NULL
+                       AND s.revoked_at IS NULL AND s.created_at>=m.joined_at""",
+                    (row["resource_id"], space_id, user_id)).fetchone())
                 or (row["resource_type"] == "plan" and user_id not in active_participant_ids(db, row["resource_id"]))
             ):
                 _cancel(db, row["id"], "接收条件已撤回")

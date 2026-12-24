@@ -171,28 +171,28 @@ function needsMe(plan: any): boolean {
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
   overflow: hidden;
 }
-.plan-card:hover { transform: translateY(-2px); border-color: rgba(188, 179, 240, 0.32); box-shadow: 0 16px 40px rgba(2, 3, 14, 0.34); }
-.plan-card.tone-gold { border-color: rgba(245, 206, 134, 0.28); background: linear-gradient(155deg, rgba(61, 49, 80, 0.62), rgba(23, 21, 55, 0.86)); }
-.plan-card.needs-me { border-color: rgba(245, 206, 134, 0.42); box-shadow: 0 12px 34px rgba(2, 3, 14, 0.3), 0 0 34px rgba(245, 206, 134, 0.06); }
-.plan-card.needs-me::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; background: linear-gradient(180deg, #ffe4ac, rgba(245, 206, 134, 0.1)); border-radius: 0 4px 4px 0; box-shadow: 0 0 16px rgba(245, 206, 134, 0.5); }
-.plan-card.history { background: linear-gradient(155deg, rgba(33, 31, 68, 0.55), rgba(17, 17, 42, 0.78)); }
+.plan-card:hover { transform: translateY(-2px); border-color: rgba(135, 102, 195, 0.32); box-shadow: 0 16px 40px rgba(2, 3, 14, 0.34); }
+.plan-card.tone-gold { border-color: rgba(113, 76, 177, 0.28); background: var(--card); }
+.plan-card.needs-me { border-color: rgba(113, 76, 177, 0.42); box-shadow: 0 12px 34px rgba(2, 3, 14, 0.3), 0 0 34px rgba(113, 76, 177, 0.06); }
+.plan-card.needs-me::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; background: linear-gradient(180deg, #ffe4ac, rgba(113, 76, 177, 0.1)); border-radius: 0 4px 4px 0; box-shadow: 0 0 16px rgba(113, 76, 177, 0.5); }
+.plan-card.history { background: var(--card); }
 .plan-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .plan-date { font-size: 11.5px; color: var(--faint); display: inline-flex; align-items: center; gap: 4px; }
-.plan-title { margin: 0 0 5px; font-family: var(--font-serif); font-size: clamp(19px, 3.6vw, 23px); font-weight: 600; letter-spacing: 0.02em; line-height: 1.45; color: #fff5e4; }
+.plan-title { margin: 0 0 5px; font-family: var(--font-serif); font-size: clamp(19px, 3.6vw, 23px); font-weight: 600; letter-spacing: 0.02em; line-height: 1.45; color: var(--gold); }
 .plan-desc { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .plan-roles { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .role-pill {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 10px 4px 4px; border-radius: 99px;
   border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03);
-  font-size: 11.5px; color: #d9d2ee;
+  font-size: 11.5px; color: var(--ink);
 }
 .role-avatar {
   width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
   font-family: var(--font-serif); font-size: 11px; color: #2a1c0d;
   background: radial-gradient(circle at 30% 25%, #fff3cf, #e9bf7f 70%, #b88446);
 }
-.role-pill.me { border-color: rgba(245, 206, 134, 0.3); color: var(--gold); }
+.role-pill.me { border-color: rgba(113, 76, 177, 0.3); color: var(--gold); }
 .plan-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
 .plan-hint { font-size: 12px; color: var(--muted); }
 .plan-hint.active { color: var(--gold); font-weight: 500; }

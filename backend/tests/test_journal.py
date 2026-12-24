@@ -1,0 +1,124 @@
+import base64
+import io
+import json
+import tarfile
+
+import pytest
+from cryptography.fernet import Fernet
+
+from PIL import Image
+
+from app import ai
+from app.backup import create_backup, restore_backup
+from support import create_plan
+
+
+def test_photo_share_and_discussion(env,couple):
+    a,b = couple["a"], couple["b"]
+    image = io.BytesIO()
+    Image.new("RGB",(48,30),"purple").save(image,"PNG")
+    encoded = base64.b64encode(image.getvalue()).decode()
+    assert a.post("/api/photos", json={"data":"AA=="}).status_code == 422
+    pics = [a.post("/api/photos",json={"data":encoded}).json()["id"] for _ in range(8)]
+    body = {"title":"海边","content":"仅摘选这句话。其他文字","extra":{
+        "photos":[{"id":i,"caption":f"图{i}"} for i in pics],"tags":"秘密","weather":"晴"}}
+    assert b.post("/api/diary",json=body).status_code == 422
+    assert a.put("/api/drafts/0",json=body).is_success
+    assert b.get("/api/drafts/0").json() is None
+    entry = a.post("/api/diary",json=body).json()
+    path = f"/api/diary/{entry['id']}"
+    share = {"mode":"excerpt","text":"仅摘选这句话","photos":pics[:6],"fields":["weather"],
+             "version":entry["updated_at"],"discussion":True}
+    assert a.post(path+"/share",json=dict(share,version="old")).status_code==409
+    sid = a.post(path+"/share",json=share).json()["id"]
+    snap = b.get("/api/snapshots").json()["items"][0]
+    assert len(snap["extra"]["photos"])==6 and "秘密" not in str(snap)
+    assert a.delete(path).is_success
+    photo = f"/api/photos/{pics[0]}"
+    assert b.get(photo).status_code == 404
+    url = photo+f"?share={sid}"
+    assert b.get(url).headers["content-type"] == "image/jpeg"
+    assert b.get(f"/api/photos/{pics[-1]}?share={sid}").status_code==404
+    base = f"/api/snapshots/{sid}"
+    comments = base+"/comments"
+    assert b.post(comments,json={"text":"好看"}).is_success
+    cid = a.get(comments).json()["items"][0]["id"]
+    assert a.post(comments,json={"text":"谢谢","parent":cid}).is_success
+    assert b.put(base+"/discussion?enabled=false").status_code==403
+    assert a.put(base+"/discussion?enabled=false").is_success
+    assert len(b.get(comments).json()["items"])==2
+    assert b.post(comments,json={"text":"关闭"}).status_code==422
+    backup=create_backup(env.settings.db_path,env.backup_key,env.base/"backups")
+    target=env.base/"restore.sqlite3"
+    restore_backup(backup,env.backup_key,target)
+    restored=env.new_app(db_path=target)
+    restored.cookies.update(b.cookies)
+    assert restored.get(url).content==b.get(url).content
+    assert a.delete(comments+f"/{cid}").is_success
+    assert a.delete(base).is_success
+    assert b.get(url).status_code==b.get(comments).status_code==404
+
+
+def test_moments_and_writing(couple,monkeypatch):
+    a,b = couple["a"],couple["b"]
+    alice,bob = couple["alice"]["id"],couple["bob"]["id"]
+    calls=[]
+    def mock(settings,messages):
+        calls.append(messages[-1]["content"])
+        return "标题\n文案"
+    monkeypatch.setattr(ai,"chat_completion",mock)
+    path="/api/moments"
+    body={"title":"第一次","day":"2026-01-01"}
+    assert a.post(path,json=body).is_success
+    assert not b.get(path).json()["items"]
+    m=a.get(path).json()["items"][0]
+    m.update(scope="selected",viewers=[bob],editors=[bob])
+    assert a.post(path,json=m).is_success
+    m=b.get(path).json()["items"][0]
+    assert b.post(path,json=dict(m,scope="space")).status_code==403
+    assert b.post(path,json=dict(m,title="改名")).is_success
+    assert a.post(path,json=m).status_code==409
+    m=a.get(path).json()["items"][0]
+    assert a.post(path,json=dict(m,editors=[])).is_success
+    assert b.post(path,json=m).status_code==403
+    create_plan(a,alice,bob)
+    for client in (a,b):
+        for category in ("plans","milestones"):
+            assert client.put("/api/ai/consents/"+category,json={"allowed":True}).is_success
+    sources=a.post(path+"/sources",json=body).json()
+    assert any(k.startswith("p:") for k in sources)
+    for mode in ("手动输入","自选素材","智能推荐"):
+        result=a.post(path+"/generate",json={"moment":body,"mode":mode,"notes":"手写","selected":list(sources)})
+        assert result.json()["title"]=="标题"
+    assert calls[0]=="手写"
+    assert b.put("/api/ai/consents/plans",json={"allowed":False}).is_success
+    assert a.post(path,json=dict(body,sources=list(sources))).status_code==409
+    writing={"action":"润色","text":"仅本段"}
+    assert a.post("/api/diary-writing",json=writing).status_code==422
+    assert a.post("/api/diary-writing",json=dict(writing,confirmed=True)).is_success
+    assert calls[-1]=="仅本段" and len(calls)==4
+
+
+def test_legacy_backup_and_incomplete_archive(env,couple,monkeypatch):
+    from app import backup
+    monkeypatch.setattr(backup,"CHUNK",8192)
+    db = env.settings.db_path
+    archive = create_backup(db,env.backup_key,env.base)
+    target = env.base / "target.sqlite3"
+    restore_backup(archive,env.backup_key,target)
+    before = target.read_bytes()
+    lines = archive.read_bytes().splitlines(keepends=True)
+    assert len(lines)>3
+    archive.write_bytes(b"".join(lines[:-1]))
+    with pytest.raises(backup.BackupError):
+        restore_backup(archive,env.backup_key,target)
+    assert before == target.read_bytes()
+    payload = io.BytesIO()
+    with tarfile.open(fileobj=payload,mode="w:gz") as tar:
+        for name,data in [("manifest.json",json.dumps({"version":1}).encode()),("between.sqlite3",before)]:
+            info=tarfile.TarInfo(name)
+            info.size=len(data)
+            tar.addfile(info,io.BytesIO(data))
+    legacy = env.base/"old.enc"
+    legacy.write_bytes(backup.LEGACY_MAGIC + Fernet(env.backup_key.encode()).encrypt(payload.getvalue()))
+    assert restore_backup(legacy,env.backup_key,target)["manifest"]["version"]==1

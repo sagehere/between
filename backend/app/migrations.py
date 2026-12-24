@@ -259,6 +259,10 @@ def migrate(db_path: str | Path) -> None:
         if "channel" not in _columns(conn, "user_push_preferences"):
             conn.execute("ALTER TABLE user_push_preferences RENAME TO legacy_push_preferences")
             conn.executescript(SCHEMA)
+        _add_column(conn, "photos", "attached INTEGER DEFAULT 0", "attached")
+        for table in ("diary_entries", "shared_snapshots"):
+            _add_column(conn, table, "extra_enc TEXT", "extra_enc")
+        _add_column(conn, "shared_snapshots", "discussion INTEGER DEFAULT 0", "discussion")
         _add_column(conn, "notification_outbox", "channel TEXT NOT NULL DEFAULT 'legacy'", "channel")
         if version < 5:
             conn.execute("UPDATE notification_outbox SET status='cancelled', title_enc='' "

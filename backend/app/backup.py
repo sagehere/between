@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -17,7 +18,9 @@ from cryptography.fernet import Fernet, InvalidToken
 from . import __version__
 from .utc import now_iso
 
-MAGIC = b"BETWEEN-BACKUP-1\n"
+LEGACY_MAGIC = b"BETWEEN-BACKUP-1\n"
+MAGIC = b"BETWEEN-BACKUP-2\n"
+CHUNK = 1024 * 1024
 
 
 class BackupError(Exception):
@@ -58,26 +61,25 @@ def create_backup(db_path: str | Path, backup_key: str, out_dir: str | Path) -> 
             dst.close()
         manifest = {
             "format": "between-encrypted-backup",
-            "version": 1,
+            "version": 2,
             "app_version": __version__,
             "created_at": now_iso(),
             "files": ["between.sqlite3"],
             "note": "本归档只包含加密数据库快照，不包含任何密钥。",
         }
-        manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            info = tarfile.TarInfo("manifest.json")
-            info.size = len(manifest_bytes)
-            info.mtime = 0
-            tar.addfile(info, io.BytesIO(manifest_bytes))
-            info2 = tarfile.TarInfo("between.sqlite3")
-            data = snapshot.read_bytes()
-            info2.size = len(data)
-            info2.mtime = 0
-            tar.addfile(info2, io.BytesIO(data))
-        encrypted = MAGIC + fernet.encrypt(buf.getvalue())
-        target.write_bytes(encrypted)
+        # An authenticated digest binds the order and completeness of the encrypted chunks.
+        with snapshot.open("rb") as source:
+            manifest["sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
+        pending = out / f".{uuid.uuid4().hex}.partial"
+        try:
+            with pending.open("xb") as dest, snapshot.open("rb") as source:
+                dest.write(MAGIC)
+                dest.write(fernet.encrypt(json.dumps(manifest).encode()) + b"\n")
+                while chunk := source.read(CHUNK):
+                    dest.write(fernet.encrypt(chunk) + b"\n")
+            pending.replace(target)
+        finally:
+            pending.unlink(missing_ok=True)
     finally:
         for leftover in (snapshot, Path(str(snapshot) + "-journal"), Path(str(snapshot) + "-wal"), Path(str(snapshot) + "-shm")):
             try:
@@ -92,38 +94,46 @@ def create_backup(db_path: str | Path, backup_key: str, out_dir: str | Path) -> 
     return target
 
 
-def _decrypt_archive(backup_file: str | Path, backup_key: str) -> bytes:
+def _read_archive(backup_file, backup_key, dest=None):
     fernet = _fernet(backup_key)
-    raw = Path(backup_file).read_bytes()
-    if not raw.startswith(MAGIC):
-        raise BackupError("不是由「之间」生成的加密备份文件")
     try:
-        return fernet.decrypt(raw[len(MAGIC):])
-    except InvalidToken as exc:
+        with Path(backup_file).open("rb") as source:
+            magic = source.readline(64)
+            if magic == LEGACY_MAGIC:
+                plain = fernet.decrypt(source.read())
+                with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as tar:
+                    manifest = json.load(tar.extractfile("manifest.json"))
+                    if dest:
+                        shutil.copyfileobj(tar.extractfile("between.sqlite3"), dest)
+                    return manifest
+            if magic != MAGIC:
+                raise BackupError("不是由「之间」生成的加密备份文件")
+            manifest = json.loads(fernet.decrypt(source.readline(65536)))
+            digest = hashlib.sha256()
+            while token := source.readline(CHUNK * 2):
+                chunk = fernet.decrypt(token)
+                digest.update(chunk)
+                if dest:
+                    dest.write(chunk)
+            if digest.hexdigest() != manifest["sha256"]:
+                raise BackupError("备份归档不完整")
+            return manifest
+    except (InvalidToken, KeyError, ValueError, TypeError, tarfile.TarError) as exc:
         raise BackupError("备份解密失败：备份密钥不正确，或文件已损坏") from exc
 
 
 def read_backup_manifest(backup_file: str | Path, backup_key: str) -> dict:
-    plain = _decrypt_archive(backup_file, backup_key)
-    with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as tar:
-        member = tar.getmember("manifest.json")
-        return json.loads(tar.extractfile(member).read().decode("utf-8"))
+    return _read_archive(backup_file, backup_key)
 
 
 def restore_backup(backup_file: str | Path, backup_key: str, db_path: str | Path) -> dict:
     """Restore an encrypted backup into db_path. Existing DB is moved aside, not deleted."""
-    plain = _decrypt_archive(backup_file, backup_key)
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as tar:
-        names = tar.getnames()
-        if "between.sqlite3" not in names or "manifest.json" not in names:
-            raise BackupError("备份归档不完整")
-        manifest = json.loads(tar.extractfile("manifest.json").read().decode("utf-8"))
-        db_bytes = tar.extractfile("between.sqlite3").read()
     temp_db = db_path.parent / f".between-restore-{uuid.uuid4().hex}.sqlite3"
     try:
-        temp_db.write_bytes(db_bytes)
+        with temp_db.open("xb") as dest:
+            manifest = _read_archive(backup_file, backup_key, dest)
         conn = sqlite3.connect(str(temp_db))
         try:
             integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
@@ -142,7 +152,7 @@ def restore_backup(backup_file: str | Path, backup_key: str, db_path: str | Path
             side = Path(str(db_path) + suffix)
             if side.exists():
                 side.unlink()
-        shutil.copyfile(temp_db, db_path)
+        temp_db.replace(db_path)
     finally:
         for leftover in (temp_db, Path(str(temp_db) + "-journal"), Path(str(temp_db) + "-wal"), Path(str(temp_db) + "-shm")):
             try:

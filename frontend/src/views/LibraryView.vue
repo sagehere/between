@@ -253,7 +253,7 @@ onMounted(load);
 <style scoped>
 .library-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 .library-toolbar > input { flex: 1; min-width: 170px; }
-.tabs { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 99px; background: rgba(8, 9, 25, .3); }
+.tabs { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 99px; background: var(--card); }
 .tabs button { padding: 6px 12px; border-radius: 99px; color: var(--muted); font-size: 12px; }
 .tabs button.active { color: #2b1c0c; background: var(--gold); }
 .bulk-row, .import-actions, .button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
@@ -262,7 +262,7 @@ onMounted(load);
 .import-actions { margin-top: 8px; }
 .upload-label input { display: none; }
 .import-result { margin-top: 10px; }
-.error-list { color: #ffb4b4; padding-left: 20px; font-size: 12px; }
+.error-list { color: var(--gold); padding-left: 20px; font-size: 12px; }
 .library-item { margin-bottom: 9px; }
 .library-item-head { display: flex; align-items: flex-start; gap: 8px; }
 .library-item-main { flex: 1; min-width: 0; }

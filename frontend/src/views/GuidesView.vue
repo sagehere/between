@@ -216,7 +216,7 @@ onMounted(async () => {
 .guide-detail { padding-bottom: 20px; }
 .guide-summary { line-height: 1.85; }
 .guide-section { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
-.guide-section h3 { font-family: var(--font-serif); color: #ffe8ba; margin-bottom: 8px; }
+.guide-section h3 { font-family: var(--font-serif); color: var(--gold); margin-bottom: 8px; }
 .guide-section ul { padding-left: 20px; line-height: 1.85; }
 .script-list, .step-list { display: grid; gap: 10px; }
 .script-list > div, .step-list > div { padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.15); line-height: 1.7; }

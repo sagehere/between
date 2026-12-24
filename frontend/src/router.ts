@@ -28,6 +28,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes,
   scrollBehavior(to, from, savedPosition) {
+    if (to.path==="/account" && ["#create","#join","#spaces"].includes(to.hash)) return {el:to.hash,top:85};
     if (savedPosition) return savedPosition;
     if (to.path === from.path) return;
     return { top: 0 };

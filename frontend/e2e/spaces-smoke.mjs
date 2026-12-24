@@ -151,6 +151,29 @@ try {
   await notifications.getByRole("heading", { name: "Telegram" }).waitFor();
   if (await notifications.locator(".notify-list input:checked").count() !== 1)
     throw new Error("channel preferences did not persist independently");
+  await alice.goto(base + "/s/" + spaceId + "/home");
+  await alice.locator(".quick a").first().click();
+  await alice.locator(".composer[contenteditable=true]").fill("一起看海");
+  await alice.locator(".photo-picker").setInputFiles(path.join(outDir, "01-home.png"));
+  await alice.getByPlaceholder("图片说明").fill("海边");
+  for (const name of ["插入正文", "保存日记", "分享整篇"]) {
+    await alice.getByRole("button", { name, exact: true }).click();
+  }
+  await alice.locator(".preview-modal input[type=checkbox]").first().check();
+  await alice.getByRole("button", { name: "确认分享" }).click();
+  await alice.locator(".diary-shared-item").first().waitFor();
+
+  await bob.goto(base + "/s/" + spaceId + "/records?tab=timeline");
+  const snapshot = bob.locator(".type-snapshot").filter({ hasText: "一起看海" });
+  await snapshot.locator("img").first().evaluate(img => img.decode());
+  await snapshot.locator("summary").click();
+  await snapshot.getByPlaceholder("写下评论…").fill("下次再去");
+  await snapshot.getByRole("button", { name: "发送" }).click();
+  await snapshot.getByText("下次再去").waitFor();
+  await alice.locator(".diary-shared-item summary").first().click();
+  await alice.locator(".message").getByText("下次再去").waitFor();
+  await bob.locator(".top-space select").selectOption("join");
+  await bob.locator("#join input").first().waitFor();
   console.log("spaces browser smoke passed");
 } finally {
   await browser.close();

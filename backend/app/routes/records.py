@@ -5,6 +5,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from . import journal, moments
 from ..badges import evaluate_badges
 from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db
@@ -13,14 +14,22 @@ from ..services import jloads, members_of, plan_snapshot
 from ..utc import now_iso
 
 router = APIRouter(tags=["records"])
+router.include_router(journal.router)
+router.include_router(moments.router)
 
 
 class DiaryBody(BaseModel):
     title: str = ""
     content: str
+    extra: journal.Details | None = None
+    version: str | None = None
 
 
 class PreviewBody(BaseModel):
+    photos: list[int] = Field(default_factory=list, max_length=100)
+    fields: list[str] = Field(default_factory=list, max_length=4)
+    discussion: bool = False
+    version: str | None = None
     mode: str = "excerpt"
     text: str | None = None
 
@@ -45,6 +54,7 @@ def _entry_payload(cipher: Cipher, row: sqlite3.Row) -> dict:
         "id": row["id"],
         "title": cipher.decrypt_text(row["title_enc"]),
         "content": cipher.decrypt_text(row["content_enc"]),
+        "extra": journal.extra(row,cipher),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -91,14 +101,16 @@ def create_diary(
 ) -> dict:
     title = (body.title or "").strip()
     content = (body.content or "").strip()
-    if not content:
+    if not content and not (body.extra and body.extra.photos):
         raise HTTPException(status_code=422, detail="日记内容不能为空")
     if len(title) > 100 or len(content) > 30000:
         raise HTTPException(status_code=422, detail="日记内容过长")
+    db.execute("BEGIN IMMEDIATE")
     ts = now_iso()
     cur = db.execute(
-        "INSERT INTO diary_entries(user_id, space_id, title_enc, content_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-        (user["id"], user["space_id"], cipher.encrypt_text(title), cipher.encrypt_text(content), ts, ts),
+        "INSERT INTO diary_entries(user_id, space_id, title_enc, content_enc, created_at, updated_at, extra_enc) VALUES (?,?,?,?,?,?,?)",
+        (user["id"], user["space_id"], cipher.encrypt_text(title), cipher.encrypt_text(content), ts, ts,
+         cipher.encrypt_json(journal.checked(body.extra,db,user)) if body.extra else None),
     )
     db.commit()
     row = db.execute("SELECT * FROM diary_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -123,17 +135,21 @@ def update_diary(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
-    _own_entry(db, user, entry_id)
+    db.execute("BEGIN IMMEDIATE")
+    old = _own_entry(db, user, entry_id)
+    if (body.version or old["extra_enc"]) and body.version != old["updated_at"]:
+        raise HTTPException(409,"日记已在其他页面修改，请保留草稿并重新打开")
     title = (body.title or "").strip()
     content = (body.content or "").strip()
-    if not content:
+    if not content and not (body.extra and body.extra.photos):
         raise HTTPException(status_code=422, detail="日记内容不能为空")
     if len(title) > 100 or len(content) > 30000:
         raise HTTPException(status_code=422, detail="日记内容过长")
     ts = now_iso()
     db.execute(
-        "UPDATE diary_entries SET title_enc = ?, content_enc = ?, updated_at = ? WHERE id = ?",
-        (cipher.encrypt_text(title), cipher.encrypt_text(content), ts, entry_id),
+        "UPDATE diary_entries SET title_enc = ?, content_enc = ?, updated_at = ?, extra_enc=? WHERE id = ?",
+        (cipher.encrypt_text(title), cipher.encrypt_text(content), ts,
+         cipher.encrypt_json(journal.checked(body.extra,db,user)) if body.extra else None, entry_id),
     )
     db.commit()
     row = db.execute("SELECT * FROM diary_entries WHERE id = ?", (entry_id,)).fetchone()
@@ -143,12 +159,16 @@ def update_diary(
 @router.delete("/diary/{entry_id}")
 def delete_diary(
     entry_id: int,
+    cipher: Cipher = Depends(get_cipher),
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     _own_entry(db, user, entry_id)
     # Shared snapshots keep their own copy and survive deletion of the original entry.
+    db.execute("DELETE FROM diary_drafts WHERE entry=? AND owner=?", (entry_id,user["id"]))
     db.execute("DELETE FROM diary_entries WHERE id = ?", (entry_id,))
+    journal.collect_photos(db,user,cipher)
     db.commit()
     return {"ok": True}
 
@@ -183,15 +203,26 @@ def share_diary(
     text = _snapshot_text(title, content, body.mode, body.text)
     if body.mode == "full" and body.text != text:
         raise HTTPException(status_code=409, detail="日记与预览内容不一致，未分享。请重新预览后确认。")
+    meta = journal.extra(row,cipher)
+    if (body.version or body.photos or body.fields or meta) and body.version != row["updated_at"]:
+        raise HTTPException(409, "日记已修改，请重新预览")
+    shared = {k: meta[k] for k in ("mood","weather","tags","date") if k in body.fields and k in meta}
+    shared["photos"] = [p for p in meta.get("photos",[]) if p["id"] in body.photos]
+    if len(shared["photos"]) != len(body.photos):
+        raise HTTPException(422,"照片不属于此日记")
+    if body.mode == "full" and meta.get("html"):
+        shared.update(html=journal.shared_html(meta["html"], body.photos), title=title)
+    if not text.strip() and not shared["photos"]:
+        raise HTTPException(422, "请选择至少一张照片")
     ts = now_iso()
     kind = "diary_full" if body.mode == "full" else "diary_excerpt"
     cur = db.execute(
-        "INSERT INTO shared_snapshots(space_id, author_id, source_entry_id, kind, text_enc, created_at) VALUES (?,?,?,?,?,?)",
-        (user["space_id"], user["id"], entry_id, kind, cipher.encrypt_text(text), ts),
+        "INSERT INTO shared_snapshots(space_id, author_id, source_entry_id, kind, text_enc, created_at, extra_enc, discussion) VALUES (?,?,?,?,?,?,?,?)",
+        (user["space_id"], user["id"], entry_id, kind, cipher.encrypt_text(text), ts, cipher.encrypt_json(shared),body.discussion),
     )
     enqueue_event(
         db, cipher, space_id=int(user["space_id"]), event_type="snapshot_shared",
-        category="shared_record", actor_id=int(user["id"]), resource_type="record",
+        category="shared_record", actor_id=int(user["id"]), resource_type="record", resource_id=str(cur.lastrowid),
         dedupe_key=f"snapshot_shared:{cur.lastrowid}",
     )
     evaluate_badges(db, user["space_id"])
@@ -215,7 +246,7 @@ def list_snapshots(
     rows = db.execute(
         """
         SELECT s.*, u.display_name FROM shared_snapshots s JOIN users u ON u.id = s.author_id
-        WHERE s.space_id = ? AND s.revoked_at IS NULL AND julianday(s.created_at) >= julianday(?)
+        WHERE s.space_id = ? AND s.revoked_at IS NULL AND s.created_at >= ?
         ORDER BY s.created_at DESC, s.id DESC
         """,
         (user["space_id"], user["joined_at"]),
@@ -229,6 +260,7 @@ def list_snapshots(
                 "kind": row["kind"],
                 "text": cipher.decrypt_text(row["text_enc"]),
                 "created_at": row["created_at"],
+                "extra": journal.extra(row,cipher), "snapshot_id": row["id"], "discussion": bool(row["discussion"]),
                 "can_revoke": row["author_id"] == user["id"],
             }
             for row in rows
@@ -239,6 +271,7 @@ def list_snapshots(
 @router.delete("/snapshots/{snapshot_id}")
 def revoke_snapshot(
     snapshot_id: int,
+    cipher: Cipher = Depends(get_cipher),
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
@@ -251,9 +284,10 @@ def revoke_snapshot(
         db.execute("UPDATE shared_snapshots SET revoked_at = ? WHERE id = ?", (now_iso(), snapshot_id))
         db.execute(
             "UPDATE notification_outbox SET status='cancelled', title_enc='', last_error='分享已撤回' "
-            "WHERE space_id = ? AND resource_type = 'record' AND status IN ('pending', 'sending')",
-            (user["space_id"],),
+            "WHERE space_id = ? AND resource_type = 'record' AND resource_id=? AND status IN ('pending', 'sending')",
+            (user["space_id"],str(snapshot_id)),
         )
+        journal.collect_photos(db,user,cipher)
         db.commit()
     return {"ok": True}
 
@@ -276,6 +310,7 @@ FLAG_LABELS = {"roles": "分工变化", "content": "活动内容变化", "bounda
 
 @router.get("/timeline")
 def timeline(
+    recent: bool = False,
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
@@ -345,7 +380,7 @@ def timeline(
     for row in db.execute(
         """
         SELECT s.*, u.display_name FROM shared_snapshots s JOIN users u ON u.id = s.author_id
-        WHERE s.space_id = ? AND s.revoked_at IS NULL AND julianday(s.created_at) >= julianday(?)
+        WHERE s.space_id = ? AND s.revoked_at IS NULL AND s.created_at >= ?
         ORDER BY s.created_at DESC, s.id DESC
         """,
         (space_id, user["joined_at"]),
@@ -360,6 +395,7 @@ def timeline(
                 "kind": row["kind"],
                 "text": cipher.decrypt_text(row["text_enc"]),
                 "label": f"{row['display_name']} 分享了一则{'日记' if row['kind'] == 'diary_full' else '日记片段'}",
+                "extra": journal.extra(row,cipher), "snapshot_id": row["id"], "discussion": bool(row["discussion"]),
                 "can_revoke": row["author_id"] == user["id"],
             }
         )
@@ -433,7 +469,13 @@ def timeline(
             }
         )
 
+    for moment in moments.visible(db,user,cipher)[1]:
+        if moment["scope"] != "private":
+            items.append({"type":"moment", "id":f"moment-{moment['id']}", "date":moment["day"],
+                          "label":moment["title"], "description":moment["content"]})
     items.sort(key=lambda item: item["date"], reverse=True)
+    if recent:
+        return {"items":[{k:item[k] for k in ("id","label","date","type")} for item in items[:3]]}
     return {"items": items[:200], "note": "共同时间线只展示你参与的共同经历、加入空间后已分享的内容；未分享的复盘字段、私人日记和单项偏好不会出现在这里。"}
 
 
