@@ -101,11 +101,19 @@ def access_key(settings, cfg, refresh=False):
             return cached[0]
         data = request(settings, PLUS + "/api/common/openApi/getAccessKey",
                        body={"token": cfg.token, "secretKey": cfg.secret})
-        if not isinstance(data, dict) or not data.get("accessKey") or not isinstance(data.get("expiresIn"), int):
-            raise PushError("无法获取 PushPlus 凭据")
+        if not isinstance(data, dict):
+            raise PushError("PushPlus 返回的 data 格式异常，未取得 accessKey")
+        token = data.get("accessKey")
+        if not isinstance(token, str) or not re.fullmatch(r"[!-~]+", token):
+            raise PushError("PushPlus 未返回有效的 accessKey，请检查用户 Token、SecretKey、开放接口和安全 IP")
+        # 有效期只决定缓存时长，缺失时仍可使用本次取得的凭据。
+        ttl = data.get("expiresIn")
+        if isinstance(ttl, str) and re.fullmatch(r"[0-9]{1,10}", ttl.strip()):
+            ttl = int(ttl)
         _access.clear()
-        _access[key] = (data["accessKey"], time.time() + int(data["expiresIn"]))
-        return data["accessKey"]
+        if isinstance(ttl, (int, float)) and 60 < ttl <= 7200:
+            _access[key] = (token, time.time() + ttl)
+        return token
 
 
 def bind_url(settings, cfg, state):

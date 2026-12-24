@@ -410,6 +410,32 @@ def test_high_risk_guide_has_no_steps_and_failure_does_not_save():
     raw.close()
 
 
+def test_pushplus_saved_credentials_and_response_formats(env):
+    responses = [
+        {"accessKey": "first", "expiresIn": "7200"},
+        {"accessKey": "second", "expiresIn": 7200.0},
+        {"accessKey": "third"},
+        {"unexpected": "do-not-expose"},
+    ]
+
+    def handler(request):
+        assert json.loads(request.content) == {"token": "user-token", "secretKey": "saved-secret"}
+        return httpx.Response(200, json={"code": 200, "data": responses.pop(0)})
+
+    admin = setup_couple(env)["a"]
+    url = "/api/push/admin/pushplus"
+    saved = admin.put(url, json={"mode": "admin", "token": "user-token", "secret": "saved-secret"})
+    assert saved.json()["pushplus"] == {"mode": "admin", "configured": True}
+    assert "user-token" not in saved.text and "saved-secret" not in saved.text
+    env.app.state.settings = env.settings.with_changes(push_transport=httpx.MockTransport(handler))
+    for _ in range(3):
+        result = admin.post(url + "/test")
+        assert result.status_code == 200, result.text
+    result = admin.post(url + "/test")
+    assert result.status_code == 503 and "accessKey" in result.text
+    assert "do-not-expose" not in result.text
+
+
 def test_dual_push_scope_binding_and_retraction():
     from app import channels
     from app.crypto import Cipher

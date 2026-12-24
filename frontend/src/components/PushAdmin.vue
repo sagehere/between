@@ -8,6 +8,12 @@ const forms = reactive<Record<string, { mode: string; token: string; secret: str
 const windowOrigin = window.location.origin;
 const busy = ref(false);
 
+function hasChanges(channel: string) {
+  const form = forms[channel];
+  return form.mode !== status.value[channel].mode ||
+    (form.mode === "admin" && !!(form.token || form.secret));
+}
+
 onMounted(async () => {
   try {
     status.value = await get("/api/push/admin");
@@ -32,7 +38,7 @@ async function save(channel: string, test = false) {
     } else {
       status.value = await put(path, form);
       form.token = form.secret = "";
-      toast("推送配置已保存", "success");
+      toast(form.mode === "admin" ? "凭据已保存并隐藏，可直接测试" : "推送配置已保存", "success");
     }
   } catch (e) {
     toast(errorMessage(e), "error");
@@ -62,15 +68,17 @@ async function save(channel: string, test = false) {
         </label>
         <template v-if="forms[channel].mode === 'admin'">
           <label>{{ channel === "pushplus" ? "用户 Token" : "Bot Token" }}
-            <input type="password" v-model.trim="forms[channel].token" autocomplete="new-password" required />
+            <input type="password" v-model.trim="forms[channel].token" autocomplete="new-password"
+              :placeholder="status[channel].mode === 'admin' ? '已保存 ••••••（已隐藏）' : '请输入 Token'" required />
           </label>
           <label v-if="channel === 'pushplus'">SecretKey
-            <input type="password" v-model.trim="forms[channel].secret" autocomplete="new-password" required />
+            <input type="password" v-model.trim="forms[channel].secret" autocomplete="new-password"
+              :placeholder="status[channel].mode === 'admin' ? '已保存 ••••••（已隐藏）' : '请输入 SecretKey'" required />
           </label>
         </template>
         <div class="button-row mt-12">
-          <button class="btn btn-primary btn-sm" :disabled="busy">保存配置</button>
-          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy || !status[channel].configured" @click="save(channel, true)">测试已保存的配置</button>
+          <button class="btn btn-primary btn-sm" :disabled="busy || !hasChanges(channel)">保存配置</button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy || hasChanges(channel) || !status[channel].configured" @click="save(channel, true)">测试已保存的配置</button>
         </div>
       </form>
     </template>

@@ -119,6 +119,8 @@ cd backend && uvicorn app.main:create_app --factory --reload --port 8000
 
 如需本地开启 AI：在启动后端前设置 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`（可选 `AI_TIMEOUT_SECONDS`、`AI_MAX_TOKENS`）。不设置时助手会提示未配置，其他功能不受影响。
 
+首次配置微信收信，请按 [PushPlus 零基础图文教程](docs/PushPlus零基础配置教程.md) 完成管理员设置、成员扫码和首次通知测试。
+
 在「管理后台 → 推送配置」或 `.env` 配置 PushPlus 和 Telegram。后台配置优先。用户在「账号 → 消息推送」绑定并测试，再到「空间设置 → 我的通知」勾选接收范围。回调、密钥和网络要求见[部署与维护第 4.6 节](docs/部署与维护.md)。
 
 内置内容带种子版本号：升级后启动时，若种子版本变化，会自动按当前 `seed_data` 刷新 `is_builtin=1` 的内容（保留管理员「隐藏/显示」的选择，不改非内置内容）。也可手动检查与重装：
