@@ -14,6 +14,8 @@ from .security import hash_token
 Channel = Literal["pushplus", "telegram"]
 CHANNELS = ("pushplus", "telegram")
 PLUS = "https://www.pushplus.plus"
+# Reserved internal target, outside the alphabet of PushPlus friend tokens.
+OWNER = ":owner:"
 _access_lock = threading.Lock()
 _access = {}
 # httpx logs the complete URL at INFO, including Telegram's bot token.
@@ -60,10 +62,14 @@ def resolve(db, settings, cipher, channel):
     return Config(channel, "env", settings.pushplus_token, settings.pushplus_secret)
 
 
-def binding(db, uid, channel, cfg):
+def binding(db, uid, channel, cfg, cipher):
     if cfg.ready:
-        return db.execute("SELECT * FROM push_bindings WHERE user_id=? AND channel=? AND sender=?",
-                          (uid, channel, cfg.sender)).fetchone()
+        row = db.execute("SELECT * FROM push_bindings WHERE user_id=? AND channel=? AND sender=?",
+                         (uid, channel, cfg.sender)).fetchone()
+        if row and channel == "pushplus" and cipher.decrypt_text(row["target_enc"]) == OWNER:
+            if not db.execute("SELECT 1 FROM users WHERE id=? AND is_admin=1", (uid,)).fetchone():
+                return None
+        return row
 
 
 def request(settings, url, *, body=None, headers=None, params=None):
@@ -144,14 +150,16 @@ def send(settings, cfg, target, title, content):
         telegram(settings, cfg, "sendMessage", chat_id=target, text=title + "\n" + content,
                  link_preview_options={"is_disabled": True})
     else:
-        if not re.fullmatch("[a-zA-Z0-9_-]{1,128}", target):
-            raise PushError("好友令牌无效", False)
-        request(settings, PLUS + "/send", body={"token": cfg.token, "to": target, "channel": "wechat",
-                                               "template": "txt", "title": title, "content": content})
+        body = {"token": cfg.token, "channel": "wechat", "template": "txt", "title": title, "content": content}
+        if target != OWNER:
+            if not re.fullmatch("[a-zA-Z0-9_-]{1,128}", target):
+                raise PushError("好友令牌无效", False)
+            body["to"] = target
+        request(settings, PLUS + "/send", body=body)
 
 
 def challenge(db, settings, cipher, cfg, state, target):
-    if not cfg.ready or not state or not target or not re.fullmatch("[0-9a-f]{32}", state):
+    if not cfg.ready or not state or not target or target == OWNER or not re.fullmatch("[0-9a-f]{32}", state):
         return
     return send_challenge(db, settings, cipher, cfg, hash_token(state), target)
 

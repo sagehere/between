@@ -357,7 +357,7 @@ def dispatch_pending(
             ).fetchone()
             policy = space_policy(db, space_id)[row["category"]]
             config = channels.resolve(db, settings, cipher, channel)
-            binding = channels.binding(db, user_id, channel, config)
+            binding = channels.binding(db, user_id, channel, config, cipher)
             if (
                 active_membership(db, space_id, user_id) is None
                 or not policy["allowed"]

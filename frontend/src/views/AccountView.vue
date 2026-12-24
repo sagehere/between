@@ -61,21 +61,24 @@ async function acceptCode() {
 const links = reactive<Record<string, string>>({});
 const codes = reactive<Record<string, string>>({});
 const friendRequest = ref("");
+const ownerRequest = ref(false);
 const pending = ref(false);
 
-async function handlePush(channel: string, action: string, existing = false) {
+async function handlePush(channel: string, action: string, mode?: "existing" | "owner") {
   if (action === "unbind" && !window.confirm("解除绑定并取消此渠道的待发通知？")) return;
   pending.value = true;
   try {
-    const result = await post("/api/push/" + channel + "/" + action + (existing ? "?existing=true" : ""),
+    const result = await post("/api/push/" + channel + "/" + action + (mode ? "?" + mode + "=true" : ""),
       action === "verify" ? { code: codes[channel] } : {});
+    if (channel === "pushplus") {
+      ownerRequest.value = !!result.owner;
+      friendRequest.value = result.request_id || "";
+    }
     if (action === "bind") {
-      links[channel] = result.url;
-      if (channel === "pushplus") friendRequest.value = result.request_id;
+      links[channel] = result.url || "";
       codes[channel] = "";
     } else {
       links[channel] = codes[channel] = "";
-      if (channel === "pushplus") friendRequest.value = "";
       push.value = await get("/api/push/status");
       toast(action === "test" ? "测试消息已提交，请查看是否收到" : "渠道设置已更新", "success");
     }
@@ -167,9 +170,11 @@ onMounted(async () => {
             </div>
             <template v-else>
               <button class="btn btn-primary btn-sm" @click="handlePush(channel, 'bind')">{{ links[channel] ? "重新申请" : "绑定 " + name }}</button>
-              <button v-if="channel === 'pushplus' && !links[channel]" class="btn btn-ghost btn-sm" @click="handlePush(channel, 'bind', true)">{{ friendRequest ? '重新申请编号' : '已是好友，免扫码绑定' }}</button>
-              <div v-if="links[channel] || (channel === 'pushplus' && friendRequest)" class="mt-12">
-                <template v-if="channel === 'pushplus'">
+              <button v-if="channel === 'pushplus' && !links[channel]" class="btn btn-ghost btn-sm" @click="handlePush(channel, 'bind', 'existing')">{{ friendRequest ? '重新申请编号' : '已是好友，免扫码绑定' }}</button>
+              <button v-if="channel === 'pushplus' && store.user?.is_admin" class="btn btn-ghost btn-sm" @click="handlePush(channel, 'bind', 'owner')">{{ ownerRequest ? '重新发送本人验证码' : '绑定本人' }}</button>
+              <div v-if="links[channel] || (channel === 'pushplus' && (friendRequest || ownerRequest))" class="mt-12">
+                <p v-if="channel === 'pushplus' && ownerRequest" class="small">请在本站配置的 PushPlus 账号所绑定的微信中查看验证码。</p>
+                <template v-else-if="channel === 'pushplus'">
                   <img v-if="links[channel]" :src="links[channel]" width="180" alt="微信扫码添加 PushPlus 好友" />
                   <p v-if="links[channel]" class="small">用微信扫码添加好友。若提示「好友已存在」，无需再扫码。</p>
                   <p class="small">已有好友未收到验证码时，请把申请编号 <strong>{{ friendRequest }}</strong> 发给站点管理员，等待微信收码。</p>

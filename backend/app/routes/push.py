@@ -126,7 +126,7 @@ def push_status(account=Depends(get_current_account), db=Depends(get_db), settin
     result = {}
     for channel in CHANNELS:
         cfg = channels.resolve(db, settings, cipher, channel)
-        row = channels.binding(db, account["id"], channel, cfg)
+        row = channels.binding(db, account["id"], channel, cfg, cipher)
         result[channel] = {"configured": cfg.ready, "bound": bool(row), "enabled": bool(row and row["active"])}
     return {"channels": result, "timezone": settings.timezone, "settings": notification_settings(db, account["id"])}
 
@@ -163,11 +163,16 @@ def existing_friend(body: ExistingFriend, admin=Depends(require_admin), db=Depen
 
 
 @account_router.post("/{channel}/bind")
-def start(channel: Channel, existing: bool = False, account=Depends(get_current_account), db=Depends(get_db),
+def start(channel: Channel, existing: bool = False, owner: bool = False,
+          account=Depends(get_current_account), db=Depends(get_db),
           settings=Depends(get_settings), cipher=Depends(get_cipher)):
+    if owner:
+        require_admin(account)
+        if channel != "pushplus" or existing:
+            raise HTTPException(422, "本人绑定仅支持 PushPlus，不能与好友绑定同时使用")
     cfg = channels.resolve(db, settings, cipher, channel)
     uid = account["id"]
-    if not cfg.ready or channels.binding(db, uid, channel, cfg):
+    if not cfg.ready or channels.binding(db, uid, channel, cfg, cipher):
         raise HTTPException(409, "渠道未配置或已经绑定")
     state = secrets.token_hex(16)
     now = int(time.time())
@@ -179,6 +184,10 @@ def start(channel: Channel, existing: bool = False, account=Depends(get_current_
     if not changed:
         raise HTTPException(429, "请间隔 30 秒再申请绑定")
     db.commit()
+    if owner:
+        if not channels.send_challenge(db, settings, cipher, cfg, hash_token(state), channels.OWNER):
+            raise HTTPException(409, "申请已失效，请重新绑定")
+        return {"owner": True}
     if channel == "pushplus":
         return {"request_id": hash_token(state)[:12],
                 "url": "" if existing else channels.bind_url(settings, cfg, state)}
@@ -199,12 +208,14 @@ def verify(channel: Channel, body: Verification, account=Depends(get_current_acc
                         AND expires>? AND attempts<5 AND code_hash IS NOT NULL""",
                      (uid, channel, cfg.sender, time.time())).fetchone()
     if not cfg.ready or not row:
-        raise HTTPException(409, "请先完成扫码或启动机器人，过期后请重新绑定")
+        raise HTTPException(409, "请先获取验证码，过期后请重新绑定")
+    if channel == "pushplus" and cipher.decrypt_text(row["target_enc"]) == channels.OWNER:
+        require_admin(account)
     if not secrets.compare_digest(row["code_hash"], hash_token(row["state_hash"] + body.code)):
         db.execute("UPDATE push_requests SET attempts=attempts+1 WHERE state_hash=?", (row["state_hash"],))
         db.commit()
         raise HTTPException(422, "验证码错误")
-    if channels.binding(db, uid, channel, cfg):
+    if channels.binding(db, uid, channel, cfg, cipher):
         raise HTTPException(409, "请先解除原绑定")
     cancel(db, channel, uid)
     db.execute("INSERT OR REPLACE INTO push_bindings VALUES (?,?,?,?,1)",
@@ -220,7 +231,7 @@ def manage(channel: Channel, action: Literal["enable", "disable", "unbind", "tes
            settings=Depends(get_settings), cipher=Depends(get_cipher)):
     uid = account["id"]
     cfg = channels.resolve(db, settings, cipher, channel)
-    row = channels.binding(db, uid, channel, cfg)
+    row = channels.binding(db, uid, channel, cfg, cipher)
     if action == "unbind":
         db.execute("DELETE FROM push_bindings WHERE user_id=? AND channel=?", (uid, channel))
         db.execute("DELETE FROM push_requests WHERE user_id=? AND channel=?", (uid, channel))

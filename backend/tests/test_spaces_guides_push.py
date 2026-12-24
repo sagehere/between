@@ -436,6 +436,57 @@ def test_pushplus_saved_credentials_and_response_formats(env):
     assert "do-not-expose" not in result.text
 
 
+def test_pushplus_owner_requires_site_admin_at_every_stage():
+    from app.crypto import Cipher
+    from app.push_service import dispatch_pending
+
+    sent = []
+
+    def handler(request):
+        assert request.url.path == "/send"
+        body = json.loads(request.content)
+        assert "to" not in body and "topic" not in body and body["token"] == "sender"
+        sent.append(body)
+        return httpx.Response(200, json={"code": 200})
+
+    env = Env("owner", pushplus_token="sender", pushplus_secret="secret",
+              push_transport=httpx.MockTransport(handler))
+    users = setup_couple(env)
+    admin, member = users["a"], users["b"]
+    uid = users["alice"]["id"]
+    db = env.raw_db()
+
+    def role(enabled):
+        db.execute("UPDATE users SET is_admin=? WHERE id=?", (enabled, uid))
+        db.commit()
+
+    url = "/api/push/pushplus"
+    assert member.post(url + "/bind?owner=true").status_code == 403
+    role(False)  # Still the space owner.
+    assert admin.post(url + "/bind?owner=true").status_code == 403
+    assert not sent
+    role(True)
+    assert admin.post("/api/push/telegram/bind?owner=true").status_code == 422
+    assert admin.post(url + "/bind?owner=true").json() == {"owner": True}
+    code = {"code": sent[0]["content"][:6]}
+    assert member.post(url + "/verify", json=code).status_code == 409
+    role(False)
+    assert admin.post(url + "/verify", json=code).status_code == 403
+    role(True)
+    assert admin.post(url + "/verify", json=code).status_code == 200
+    assert admin.post(url + "/test").status_code == 200
+    sid = _sid(admin)
+    assert admin.put(f"/api/spaces/{sid}/notifications/preferences", json={
+        "preferences": {"pushplus": {"plan_action": {"enabled": True}}}
+    }).status_code == 200
+    create_plan(member, uid, users["bob"]["id"], scheduled_at=None)
+    role(False)
+    assert admin.post(url + "/test").status_code == 409
+    assert dispatch_pending(db, env.settings, Cipher(env.encryption_key))["cancelled"] == 1
+    assert len(sent) == 2
+    db.close()
+
+
 def test_existing_pushplus_friend_binding():
     sent = []
 
@@ -504,6 +555,9 @@ def test_dual_push_scope_binding_and_retraction():
     assert result.json()["pushplus"]["mode"] == "admin" and "override" not in result.text
     assert b.post("/api/push/pushplus/bind").status_code == 200
     callback = {"event": "add_friend", "friendInfo": {"token": "bob"}, **state}
+    forged = {**callback, "friendInfo": {"token": channels.OWNER}}
+    env.client().post("/api/push/pushplus/callback", json=forged)
+    assert not bodies
     for _ in range(2):
         assert env.client().post("/api/push/pushplus/callback", json=callback).status_code == 200
     assert len(bodies) == 1 and bodies[0]["token"] == "override"
