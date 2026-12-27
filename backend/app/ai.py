@@ -418,6 +418,7 @@ def chat_completion(
     *,
     temperature: float = 0.5,
     max_tokens: int = 900,
+    json_object: bool = False,
 ) -> str:
     if not settings.ai_configured:
         raise AIUnavailable("AI 接口尚未配置。核心功能不受影响，你仍然可以浏览课程、匹配、计划和记录。")
@@ -434,22 +435,25 @@ def chat_completion(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if json_object:
+        body["response_format"] = {"type": "json_object"}
     try:
         with httpx.Client(timeout=settings.ai_timeout, transport=settings.ai_transport) as client:
-            response = client.post(url, headers=headers, json=body)
-            detail = _upstream_detail(response) if response.status_code >= 400 else ""
-            if response.status_code == 400 and any(
-                needle in detail.lower() for needle in ("max_tokens", "max_completion_tokens", "temperature")
-            ):
-                # Newer reasoning models reject max_tokens/temperature. Retry once
-                # with the compatible shape they ask for.
-                retry_body = {
-                    "model": settings.ai_model,
-                    "messages": messages,
-                    "max_completion_tokens": max_tokens,
-                }
-                response = client.post(url, headers=headers, json=retry_body)
+            while True:
+                response = client.post(url, headers=headers, json=body)
                 detail = _upstream_detail(response) if response.status_code >= 400 else ""
+                error = detail.lower()
+                if response.status_code not in (400, 422):
+                    break
+                if "response_format" in body and ("response_format" in error or "json_object" in error):
+                    del body["response_format"]
+                elif response.status_code == 400 and "max_tokens" in body and any(
+                    key in error for key in ("max_tokens", "max_completion_tokens", "temperature")
+                ):
+                    body["max_completion_tokens"] = body.pop("max_tokens")
+                    del body["temperature"]
+                else:
+                    break
             if response.status_code >= 400:
                 message = f"AI 服务返回错误（HTTP {response.status_code}）"
                 if detail:
@@ -467,12 +471,27 @@ def chat_completion(
     except ValueError as exc:
         raise AIBadResponse("AI 服务返回了无法解析的内容，请稍后再试。") from exc
     try:
-        content = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        if not isinstance(choice, dict):
+            raise ValueError("invalid choice")
+        if choice.get("finish_reason") == "length":
+            raise AIBadResponse(f"AI 输出达到 {max_tokens} Token 上限，回答不完整。请缩短要求、调高输出上限或换用非推理模型。")
+        if choice.get("finish_reason") == "content_filter":
+            raise AIBadResponse("AI 服务过滤了这次回答，请调整提问内容。")
+        message = choice["message"]
+        if not isinstance(message, dict):
+            raise ValueError("invalid message")
+        content = message.get("content")
         if isinstance(content, list):
-            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-        if not isinstance(content, str) or not content.strip():
-            raise ValueError("empty content")
-        return content.strip()
+            content = "".join(part.get("text", "") for part in content
+                              if isinstance(part, dict) and part.get("type", "text") in ("text", "output_text"))
+        if isinstance(content, str):
+            content = re.sub(r"<think>.*?(?:</think>|$)", "", content, flags=re.S | re.I).strip()
+            if content:
+                return content
+        if message.get("reasoning_content") or message.get("reasoning"):
+            raise AIBadResponse("AI 只返回了推理过程，没有最终回答。请调高输出上限或换用非推理模型。")
+        raise AIBadResponse("AI 服务没有返回回答正文，请检查模型是否支持对话。")
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise AIBadResponse("AI 服务返回了无法识别的格式，请稍后再试。") from exc
 
@@ -560,7 +579,7 @@ def feature_recommend(
     messages = _messages_for(system, context, prompt)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
-        text = chat_completion(settings, messages, temperature=0.6, max_tokens=900)
+        text = chat_completion(settings, messages, temperature=0.6, max_tokens=4096)
     except AIUnavailable as exc:
         log_ai_usage(db, user, "recommend", used, sent_chars, "error", exc.message)
         raise
@@ -645,7 +664,7 @@ def feature_plan_draft(
     )
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
-        raw = chat_completion(settings, messages, temperature=0.4, max_tokens=900)
+        raw = chat_completion(settings, messages, temperature=0.4, max_tokens=4096, json_object=True)
         data = extract_json(raw)
         if isinstance(data, list) and len(data) == 1:
             data = data[0]

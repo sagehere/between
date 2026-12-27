@@ -297,6 +297,42 @@ def test_ai_unavailable_and_timeout_never_break_core_features(env, couple):
     assert r.status_code == 502
 
 
+def test_assistant_reasoning_and_json_mode_fallback():
+    def handler(request):
+        body = json.loads(request.content)
+        assert body["max_tokens"] == 4096
+        if "response_format" in body:
+            assert body["response_format"] == {"type": "json_object"}
+            return httpx.Response(400, json={"error": "unsupported response_format"})
+        if "计划草案助手" in body["messages"][0]["content"]:
+            return ai_text_response('<think>[推理]</think>{"title":"一起散步"}')
+        return ai_text_response("<think>内部推理</think>先一起讨论。")
+
+    env, calls = make_ai_env(handler)
+    client = setup_couple(env)["a"]
+    assert client.post("/api/ai/recommend", json={}).json()["reply"] == "先一起讨论。"
+    assert client.post("/api/ai/plan-draft", json={}).json()["draft"]["title"] == "一起散步"
+    assert len(calls) == 3
+
+
+def test_assistant_rejects_truncated_and_reasoning_only_output():
+    replies = iter([("length", None), ("length", '{"title":"未完成'), ("stop", "")])
+
+    def handler(request):
+        reason, content = next(replies)
+        message = {"content": content, "reasoning_content": "PRIVATE_REASONING"}
+        return httpx.Response(200, json={"choices": [{"finish_reason": reason, "message": message}]})
+
+    env, calls = make_ai_env(handler, ai_max_tokens=512)
+    client = setup_couple(env)["a"]
+    for path, expected in [("recommend", "512"), ("plan-draft", "512"), ("recommend", "没有最终回答")]:
+        response = client.post("/api/ai/" + path, json={})
+        assert response.status_code == 502 and expected in response.json()["detail"]
+        assert "PRIVATE_REASONING" not in response.text
+        assert calls[-1]["body"]["max_tokens"] == 512
+    assert len(calls) == 3
+
+
 def test_plan_draft_is_only_a_draft_and_filters_invalid_activities():
     def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
