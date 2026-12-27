@@ -212,7 +212,7 @@ class Writing(BaseModel):
 
 def generate(settings, instruction, text):
     try:
-        return ai.chat_completion(settings,[{"role":"system","content":instruction},{"role":"user","content":text}])
+        return ai.chat_completion(settings,[{"role":"system","content":instruction},{"role":"user","content":text}], max_tokens=900)
     except ai.AIUnavailable as exc:
         raise HTTPException(503,"AI 暂不可用，仍可手动编辑") from exc
 

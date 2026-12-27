@@ -87,7 +87,7 @@ async function submit(test = false) {
       </label>
       <label>模型 ID<input v-model.trim="form.ai_model" maxlength="200" required /></label>
       <label>超时（秒）<input v-model.number="form.ai_timeout" type="number" min="0.1" max="600" step="0.1" required /></label>
-      <label>最大输出 Token（0 表示沿用各功能上限）<input v-model.number="form.ai_max_tokens" type="number" min="0" required /></label>
+      <label>最大输出 Token（0 使用默认值，之间助手默认 4096）<input v-model.number="form.ai_max_tokens" type="number" min="0" required /></label>
     </template>
     <p v-else class="small muted">{{ form.mode === "off" ? "停用后不会自动回退到环境变量。" : "沿用服务器设置。切换到此模式会清除后台配置。" }}</p>
     <div class="row wrap">

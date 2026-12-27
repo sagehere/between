@@ -417,12 +417,14 @@ def chat_completion(
     messages: list[dict[str, str]],
     *,
     temperature: float = 0.5,
-    max_tokens: int = 900,
+    max_tokens: int | None = None,
     json_object: bool = False,
 ) -> str:
     if not settings.ai_configured:
         raise AIUnavailable("AI 接口尚未配置。核心功能不受影响，你仍然可以浏览课程、匹配、计划和记录。")
-    if settings.ai_max_tokens > 0:
+    if max_tokens is None:
+        max_tokens = settings.ai_max_tokens if settings.ai_max_tokens > 0 else 4096
+    elif settings.ai_max_tokens > 0:
         max_tokens = min(max_tokens, settings.ai_max_tokens)
     base = settings.ai_base_url.rstrip("/")
     url = base if base.endswith("/chat/completions") else base + "/chat/completions"
@@ -579,7 +581,7 @@ def feature_recommend(
     messages = _messages_for(system, context, prompt)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
-        text = chat_completion(settings, messages, temperature=0.6, max_tokens=4096)
+        text = chat_completion(settings, messages, temperature=0.6)
     except AIUnavailable as exc:
         log_ai_usage(db, user, "recommend", used, sent_chars, "error", exc.message)
         raise
@@ -600,7 +602,7 @@ def feature_summary(
     messages = _messages_for(system, context, prompt)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
-        text = chat_completion(settings, messages, temperature=0.45, max_tokens=1100)
+        text = chat_completion(settings, messages, temperature=0.45)
     except AIUnavailable as exc:
         log_ai_usage(db, user, "summary", used, sent_chars, "error", exc.message)
         raise
@@ -664,7 +666,7 @@ def feature_plan_draft(
     )
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
-        raw = chat_completion(settings, messages, temperature=0.4, max_tokens=4096, json_object=True)
+        raw = chat_completion(settings, messages, temperature=0.4, json_object=True)
         data = extract_json(raw)
         if isinstance(data, list) and len(data) == 1:
             data = data[0]

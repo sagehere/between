@@ -75,11 +75,14 @@ def test_ai_admin_config():
     config = dict(mode="admin", ai_base_url="https://new.test/v1", ai_model="new", ai_api_key="hidden-token")
     assert b.put(url, json=config).status_code == 403
     assert a.put(url, json=dict(config, ai_base_url="file:///test")).status_code == 422
-    assert a.put(url, json=config).is_success
+    assert a.put(url, json=dict(config, ai_max_tokens=8192)).is_success
     assert config["ai_api_key"] not in a.get("/api/admin/overview").text
     with env.raw_db() as db:
         assert db.execute("SELECT value FROM meta WHERE key='ai_config'").fetchone()[0].startswith("enc:v1:")
     assert a.post(url + "/test").is_success
+    assert calls[-1]["body"]["max_tokens"] == 16
+    assert _chat(b).is_success
+    assert calls[-1]["body"]["max_tokens"] == 8192
     assert calls[-1]["headers"]["authorization"] == "Bearer hidden-token"
     assert b.get("/api/ai/status").json()["model"] == "new"
     assert b.get("/api/ai/status").json()["timeout_seconds"] == 120
@@ -310,9 +313,11 @@ def test_assistant_reasoning_and_json_mode_fallback():
 
     env, calls = make_ai_env(handler)
     client = setup_couple(env)["a"]
+    assert _chat(client).json()["reply"] == "先一起讨论。"
+    assert client.post("/api/ai/summary", json={}).json()["reply"] == "先一起讨论。"
     assert client.post("/api/ai/recommend", json={}).json()["reply"] == "先一起讨论。"
     assert client.post("/api/ai/plan-draft", json={}).json()["draft"]["title"] == "一起散步"
-    assert len(calls) == 3
+    assert len(calls) == 5
 
 
 def test_assistant_rejects_truncated_and_reasoning_only_output():
