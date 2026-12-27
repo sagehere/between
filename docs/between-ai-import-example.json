@@ -1,0 +1,197 @@
+{
+  "format": "between-content-library",
+  "version": 1,
+  "exported_at": "2026-12-27T12:56:34.176185Z",
+  "lessons": [
+    {
+      "id": "L_ref_invitation_01",
+      "title": "把一个想法说成可以拒绝的邀请",
+      "category": "信任与沟通",
+      "summary": "用一句具体的邀请，区分愿意听、愿意讨论和愿意尝试。",
+      "content": "晚饭后，你想和伴侣聊聊最近读到的一个角色故事。你问「今晚试试吗？」对方却还不知道你想试什么。先把问题缩小到眼前这一步。\n\n可以这样开口：「我想用五分钟讲一个故事设定。你想现在听、改天听，还是跳过？」如果对方只想听，就讲到约好的地方。讲完后留一点安静，不急着问下一步。\n\n练习：把「这周末我们来点新鲜的吧」改成一句邀请。说清楚想做什么、预计多久，以及对方可以怎样拒绝。再交换角色，听听哪种说法让人更容易表达真实想法。",
+      "discussion_prompt": "你更愿意当面回答邀请，还是先收到文字、晚些时候再回复？",
+      "safety_note": "愿意听故事只表示同意听故事。没有得到明确回应时，先停在当前这一步。",
+      "sources": [],
+      "is_safety": false,
+      "safety_reviewed": false,
+      "level": 1,
+      "duration_min": 5,
+      "ai_assisted": true,
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9010
+    },
+    {
+      "id": "L_ref_pause_02",
+      "title": "有人说「先停一下」之后",
+      "category": "安全教育",
+      "summary": "练习听见暂停、停止当前活动，并给对方留出重新选择的空间。",
+      "content": "即使开始前已有约定，参与者也可以随时改变主意。听到「停一下」时，先停止当前活动，再用简短的话确认：「好，已经停了。」\n\n如果对方需要独处，先留出空间。想提供拥抱或陪伴时，先问对方是否需要。对方可以不解释原因，也可以决定今天就到这里。\n\n口头演练：一人说「我想停一下」，另一人回应「好，我们停在这里」。交换角色，分别说说哪句话让自己感到被尊重。演练到此结束，不需要接着尝试任何活动。",
+      "discussion_prompt": "暂停之后，你希望先听到一句确认，还是先安静一会儿？",
+      "safety_note": "沉默、僵住或无法明确表达意愿时应停止。只有所有参与者再次明确、自愿同意具体内容后，才可以继续。",
+      "sources": [
+        {
+          "title": "RAINN · Consent 101: Respect, Boundaries, and Building Trust",
+          "url": "https://rainn.org/articles/what-is-consent"
+        }
+      ],
+      "is_safety": true,
+      "safety_reviewed": false,
+      "level": 1,
+      "duration_min": 6,
+      "ai_assisted": true,
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9020
+    }
+  ],
+  "topics": [
+    {
+      "id": "T_ref_written_invite_01",
+      "title": "提前收到文字邀请",
+      "category": "沟通与信任",
+      "intro": "在讨论新的相处方式前，我喜欢先收到一段简短的文字，给自己留出考虑和回复的时间。",
+      "caution": "未回复时请保留选择空间，避免连续追问。",
+      "discussion": "哪些信息能帮你做决定？例如大致时长、参与方式或结束时间。",
+      "lesson_ids": [
+        "L_ref_invitation_01"
+      ],
+      "ai_assisted": true,
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9010
+    },
+    {
+      "id": "T_ref_quiet_break_02",
+      "title": "暂停后先安静一会儿",
+      "category": "结束与关怀",
+      "intro": "一段交流暂停时，我倾向于先安静片刻，再决定是否继续说话。",
+      "caution": "双方可以有不同的空间需求。暂停时长不代表自动恢复的时间。",
+      "discussion": "如果你暂时不想说话，我们可以怎样确认你需要陪伴还是独处？",
+      "lesson_ids": [
+        "L_ref_pause_02",
+        "L_ref_invitation_01"
+      ],
+      "ai_assisted": true,
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9020
+    }
+  ],
+  "creatives": [
+    {
+      "id": "C_ref_postcard_01",
+      "title": "一张可以留到明天的邀请卡",
+      "category": "沟通与仪式",
+      "description": "准备两张空白卡片，各自写下一件想一起做的小事和预计时长。比如「周六傍晚散步十分钟，走到第一个路口就回来」。交换后可以写下「愿意」「想改一改」「这次跳过」，也可以先收好。只有双方都愿意时，才把这件事放进计划。",
+      "intensity": 1,
+      "caution": "允许不回复。未经同意，不拍照、转发或保存对方写下的内容。",
+      "tags": [
+        "双人",
+        "纸笔",
+        "异步沟通"
+      ],
+      "topic_ids": [
+        "T_ref_written_invite_01"
+      ],
+      "ai_assisted": true,
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9010
+    },
+    {
+      "id": "C_ref_intermission_02",
+      "title": "给谈话留一个中场休息",
+      "category": "身体与关怀",
+      "description": "先发一条简短邀请，约好聊一个轻松的话题。开始前，各自选一句容易说出口的暂停语。任何人说出暂停语，大家就停下来，可以喝水、看窗外或各自走开。休息后，如果有人想继续，重新发出邀请。当天也可以直接结束。",
+      "intensity": 1,
+      "caution": "任何清楚表达停止的方式都有效，不必说出约定的原话。不要把暂停变成对方必须完成的考验。",
+      "tags": [
+        "短时交流",
+        "休息",
+        "自主选择"
+      ],
+      "topic_ids": [
+        "T_ref_written_invite_01",
+        "T_ref_quiet_break_02"
+      ],
+      "ai_assisted": true,
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9020
+    }
+  ],
+  "review_templates": [
+    {
+      "id": "R_ref_invitation_01",
+      "name": "邀请之后 · 三问速记",
+      "description": "回顾一次邀请，无论最后是否接受，都可以填写。",
+      "items": [
+        {
+          "key": "clarity",
+          "label": "我有多清楚对方邀请我做什么？",
+          "type": "scale",
+          "min": 1,
+          "max": 5,
+          "hint": "1 表示完全不清楚，5 表示内容和时长都很清楚。"
+        },
+        {
+          "key": "choice",
+          "label": "哪句话让我更容易说出自己的选择？",
+          "type": "text",
+          "hint": "可以只写一句原话，也可以写下当时缺少的信息。"
+        },
+        {
+          "key": "next_invite",
+          "label": "下一次，我希望邀请方式有什么变化？",
+          "type": "text",
+          "hint": "例如提前一天告诉我，或给我一个晚些再回复的选项。"
+        }
+      ],
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9010
+    },
+    {
+      "id": "R_ref_pause_02",
+      "name": "暂停之后 · 节奏与关怀",
+      "description": "适合在休息充分后填写。只记录自己的感受，各自决定愿意分享哪些回答。",
+      "items": [
+        {
+          "key": "ease_of_pausing",
+          "label": "当时说出「我想停一下」有多容易？",
+          "type": "scale",
+          "min": 0,
+          "max": 10,
+          "hint": "0 表示很难开口，10 表示可以随时提出。"
+        },
+        {
+          "key": "response",
+          "label": "暂停后，哪一个回应对我最有帮助？",
+          "type": "text",
+          "hint": "描述一个具体动作或一句话。"
+        },
+        {
+          "key": "current_need",
+          "label": "此刻我还需要什么？",
+          "type": "text",
+          "hint": "可以是安静、陪伴、改天再谈，或没有其他需要。"
+        },
+        {
+          "key": "next_agreement",
+          "label": "下次开始前，我想提前约定哪一件事？",
+          "type": "text"
+        }
+      ],
+      "is_builtin": false,
+      "is_published": false,
+      "sort_order": 9020
+    }
+  ],
+  "counts": {
+    "lessons": 2,
+    "topics": 2,
+    "creatives": 2,
+    "review_templates": 2
+  }
+}
