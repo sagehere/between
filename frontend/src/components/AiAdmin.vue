@@ -8,7 +8,7 @@ const emit = defineEmits(["saved"]);
 const busy = ref(false);
 const models = ref<string[]>([]);
 const fetching = ref(false);
-const form = reactive({ reuse_key: false, mode: "", ai_base_url: "", ai_model: "", ai_api_key: "", ai_timeout: 25, ai_max_tokens: 0 });
+const form = reactive({ reuse_key: false, mode: "", ai_base_url: "", ai_model: "", ai_api_key: "", ai_timeout: props.config.timeout, ai_max_tokens: 0 });
 watch(() => props.config, c => {
   Object.assign(form, { reuse_key: c.mode === "admin" && c.has_key, mode: c.mode, ai_base_url: c.base_url, ai_model: c.model, ai_api_key: "",
     ai_timeout: c.timeout, ai_max_tokens: c.max_tokens });

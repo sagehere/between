@@ -46,7 +46,7 @@ class Settings:
     ai_base_url: str = ""
     ai_api_key: str = ""
     ai_model: str = ""
-    ai_timeout: float = 25.0
+    ai_timeout: float = 120.0
     ai_max_tokens: int = 0
     ai_transport: Any = None
     pushplus_token: str = field(default="", repr=False)
@@ -118,7 +118,7 @@ def load_settings() -> Settings:
         ai_base_url=os.environ.get("AI_BASE_URL", "").strip(),
         ai_api_key=os.environ.get("AI_API_KEY", "").strip(),
         ai_model=os.environ.get("AI_MODEL", "").strip(),
-        ai_timeout=_float_env("AI_TIMEOUT_SECONDS", 25.0),
+        ai_timeout=_float_env("AI_TIMEOUT_SECONDS", Settings.ai_timeout),
         ai_max_tokens=_int_env("AI_MAX_TOKENS", 0),
         pushplus_token=_read_secret("PUSHPLUS_TOKEN", "PUSHPLUS_TOKEN_FILE"),
         pushplus_secret=_read_secret("PUSHPLUS_SECRET_KEY", "PUSHPLUS_SECRET_KEY_FILE"),

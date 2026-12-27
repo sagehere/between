@@ -86,7 +86,7 @@ class AIConfig(BaseModel):
     ai_base_url: AnyHttpUrl | None = None
     ai_model: str = Field("", max_length=200)
     ai_api_key: str = Field("", max_length=1024, pattern=r"^[!-~]*$")
-    ai_timeout: float = Field(25, gt=0, le=600)
+    ai_timeout: float = Field(Settings.ai_timeout, gt=0, le=600)
     ai_max_tokens: int = Field(0, ge=0)
     reuse_key: bool = False
 

@@ -82,6 +82,7 @@ def test_ai_admin_config():
     assert a.post(url + "/test").is_success
     assert calls[-1]["headers"]["authorization"] == "Bearer hidden-token"
     assert b.get("/api/ai/status").json()["model"] == "new"
+    assert b.get("/api/ai/status").json()["timeout_seconds"] == 120
     assert a.put(url, json=dict(config, ai_api_key="", ai_base_url="https://other.test")).is_success
     assert _chat(b).is_success and "authorization" not in calls[-1]["headers"]
     assert a.put(url, json={"mode": "off"}).is_success
@@ -275,7 +276,7 @@ def test_ai_unavailable_and_timeout_never_break_core_features(env, couple):
     tc = setup_couple(t_env)
     r = _chat(tc["a"])
     assert r.status_code == 504
-    assert "超时" in r.json()["detail"]
+    assert "超时" in r.json()["detail"] and "5 秒" in r.json()["detail"]
     # After an AI timeout the rest of the app keeps working.
     assert tc["a"].get("/api/home").status_code == 200
     assert tc["a"].get("/api/lessons").status_code == 200
@@ -335,6 +336,20 @@ def test_plan_draft_is_only_a_draft_and_filters_invalid_activities():
     assert a.get("/api/plans").json()["items"] == []
     assert b.get("/api/plans").json()["items"] == []
     assert a.get(f"/api/plans/whatever").status_code == 404
+
+
+def test_plan_draft_accepts_prose_and_singleton_but_rejects_activity_list():
+    replies = iter([
+        '以下是草案：{"title":"散步","boundaries":["随时暂停"]} 请确认。',
+        '[{"title":"散步","boundaries":["随时暂停"]}]',
+        '[{"creative_id":"c001"}]',
+    ])
+    env, _ = make_ai_env(lambda _: ai_text_response(next(replies)))
+    client = setup_couple(env)["a"]
+    for _ in range(2):
+        draft = client.post("/api/ai/plan-draft", json={}).json()["draft"]
+        assert draft["title"] == "散步" and draft["boundaries"] == ["随时暂停"]
+    assert client.post("/api/ai/plan-draft", json={}).status_code == 502
 
 
 def test_draft_filters_by_consent_topic_and_current_matches():

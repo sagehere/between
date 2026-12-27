@@ -458,6 +458,8 @@ def chat_completion(
                     message += f"：{detail}"
                 raise AIUnavailable(message + "，请稍后再试。")
             data = response.json()
+    except httpx.ReadTimeout as exc:
+        raise AITimeout(f"AI 服务响应超时（{settings.ai_timeout:g} 秒）。请减少生成数量或联系管理员调高 AI 服务超时时间。") from exc
     except httpx.TimeoutException as exc:
         raise AITimeout("AI 服务响应超时，请稍后再试。其他功能不受影响。") from exc
     except httpx.HTTPError as exc:
@@ -477,21 +479,20 @@ def chat_completion(
 
 def extract_json(text: str) -> Any:
     cleaned = text.strip()
-    fenced = re.search(r"```(?:json)?\s*(.*?)```", cleaned, re.S)
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", cleaned, re.S | re.I)
     if fenced:
         cleaned = fenced.group(1).strip()
     try:
         return json.loads(cleaned)
     except ValueError:
         pass
-    for opener, closer in (("[", "]"), ("{", "}")):
-        start = cleaned.find(opener)
-        end = cleaned.rfind(closer)
-        if start != -1 and end > start:
-            try:
-                return json.loads(cleaned[start : end + 1])
-            except ValueError:
-                continue
+    # Decode the outer value before any nested arrays, even with surrounding prose.
+    start = re.search(r'[\[{]', cleaned)
+    if start:
+        try:
+            return json.JSONDecoder().raw_decode(cleaned, start.start())[0]
+        except ValueError:
+            pass
     raise AIBadResponse("AI 返回的内容不是有效的结构化数据，请重试。")
 
 
@@ -645,12 +646,14 @@ def feature_plan_draft(
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
         raw = chat_completion(settings, messages, temperature=0.4, max_tokens=900)
+        data = extract_json(raw)
+        if isinstance(data, list) and len(data) == 1:
+            data = data[0]
+        if not isinstance(data, dict) or not data.keys() & {"title", "description", "boundaries", "checklist", "activities", "note"}:
+            raise AIBadResponse("AI 返回的计划草案格式不正确，请重试。")
     except AIUnavailable as exc:
         log_ai_usage(db, user, "plan_draft", used, sent_chars, "error", exc.message)
         raise
-    data = extract_json(raw)
-    if not isinstance(data, dict):
-        raise AIBadResponse("AI 返回的计划草案格式不正确，请重试。")
     # Preferences can change while the model is responding.
     allowed_ids = creatives.keys() & eligible_creatives().keys()
     activities = []
