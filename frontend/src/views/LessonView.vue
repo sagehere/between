@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { errorMessage, get, put } from "../api";
 import { toast } from "../store";
+import SpaceNotes from "../components/SpaceNotes.vue";
 import Icon from "../components/Icon.vue";
 
 const route = useRoute();
@@ -130,6 +131,8 @@ watch(
         </p>
         <p class="small faint mt-4">科普内容不能替代医生、心理咨询师或其他专业人员的建议。</p>
       </section>
+
+      <SpaceNotes :key="lesson.id" kind="lesson" :target="lesson.id" />
 
       <section class="lesson-actions card">
         <div class="grow">

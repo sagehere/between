@@ -34,7 +34,7 @@ function switchSpace(event: Event) {
   </div>
 
   <div v-else-if="shell" class="app-shell">
-    <header class="topbar">
+    <header class="topbar" :class="{ 'in-space': store.space }">
       <div class="topbar-inner">
         <RouterLink :to="store.space ? `/s/${store.spaceId}/home` : '/account'" class="brand" aria-label="之间 · 返回首页">
           <span class="brand-name">之间</span>
@@ -126,7 +126,21 @@ function switchSpace(event: Event) {
 @media (min-width: 900px) {
   .top-space { margin-left: 0; }
 }
-@media (max-width: 560px) {
-  .topbar-inner { gap: 7px; }
+@media (max-width: 899px) {
+  .in-space { padding: calc(9px + env(safe-area-inset-top)) 14px 9px 18px; background: var(--night-1); }
+  .in-space .brand, .in-space .user-chip { display: none; }
+  .topbar-inner { gap: 3px; }
+  .top-space { margin: 0 auto 0 0; position: relative; max-width: calc(100% - 100px); }
+  .top-space select {
+    appearance: none; width: auto; max-width: 100%; height: 44px; text-overflow: ellipsis;
+    padding: 0 24px 0 0; border: none; background: transparent; color: var(--ink); font-size: 18px; font-weight: 600;
+  }
+  .top-space::after {
+    content: ""; position: absolute; right: 6px; top: 17px; width: 7px; height: 7px;
+    border: solid var(--lilac); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none;
+  }
+  .assistant-button, .in-space :deep(.bell) { width: 44px; height: 44px; background: transparent; }
+  .in-space :deep(.bell) { color: var(--ink); }
+  .in-space :deep(.bell span) { background: var(--gold); right: 0; }
 }
 </style>

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from .. import ai
 from ..config import Settings
 from ..crypto import Cipher
-from ..deps import get_cipher, get_current_user, get_db, get_settings
+from ..deps import get_cipher, get_current_user, get_db, get_ai_settings
 from ..services import jloads
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -65,7 +65,7 @@ def update_consent(
 
 @router.get("/status")
 def ai_status(
-    user: sqlite3.Row = Depends(get_current_user), settings: Settings = Depends(get_settings)
+    user: sqlite3.Row = Depends(get_current_user), settings: Settings = Depends(get_ai_settings)
 ) -> dict:
     return {
         "configured": settings.ai_configured,
@@ -81,7 +81,7 @@ def ai_chat(
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     message = (body.message or "").strip()
     if not message:
@@ -100,7 +100,7 @@ def ai_recommend(
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     try:
         return ai.feature_recommend(db, cipher, settings, user, body.note or "")
@@ -114,7 +114,7 @@ def ai_summary(
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     try:
         return ai.feature_summary(db, cipher, settings, user, body.focus or "")
@@ -128,7 +128,7 @@ def ai_plan_draft(
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     try:
         return ai.feature_plan_draft(db, cipher, settings, user, body.model_dump())

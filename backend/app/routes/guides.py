@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from .. import ai
 from ..config import Settings
 from ..crypto import Cipher
-from ..deps import get_cipher, get_current_user, get_db, get_settings
+from ..deps import get_cipher, get_current_user, get_db, get_ai_settings
 from ..guides_service import generate, target_preview
 from ..library import get_visible_creative, get_visible_topic
 from ..utc import now_iso, parse_dt
@@ -126,7 +126,7 @@ def create_guide(
     user: dict = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     try:
         result = generate(

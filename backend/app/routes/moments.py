@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import ai
-from ..deps import get_settings
+from ..deps import get_ai_settings
 from ..services import members_of, active_participant_ids
 from ..utc import now_iso
 from .journal import DB, Key, User, generate
@@ -133,7 +133,7 @@ class Prompt(BaseModel):
 
 
 @router.post("/generate")
-def suggest(body: Prompt,user=User,db=DB,cipher=Key,settings=Depends(get_settings)):
+def suggest(body: Prompt,user=User,db=DB,cipher=Key,settings=Depends(get_ai_settings)):
     available = context(body.moment,db,user,cipher)[2]
     ids = [] if body.mode=="手动输入" else list(available) if body.mode=="智能推荐" else body.selected
     if not set(ids)<=available.keys() or (not ids and (body.mode!="手动输入" or not body.notes.strip())):

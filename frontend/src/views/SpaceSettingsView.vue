@@ -18,6 +18,24 @@ const transferTo = ref(0);
 const deleteConfirm = ref("");
 const busy = ref(false);
 
+const categories = { diary: "共享日记及评论", guides: "已分享的 AI 指导", moments: "全空间纪念时刻", lesson: "课程笔记", topic: "偏好笔记" };
+const selected = ref<(keyof typeof categories)[]>([]);
+
+async function resetSpace() {
+  const labels = selected.value.map(key => categories[key]).join("、");
+  if (!labels || !confirm("确定重置「" + space.value.name + "」中的" + labels + "？所选类别的分享将撤回，评论或笔记将永久清空，涉及所有成员。")) return;
+  busy.value = true;
+  try {
+    await post("/api/spaces/" + store.spaceId + "/reset", { categories: selected.value });
+    selected.value = [];
+    toast("已重置所选共享内容", "success");
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  } finally {
+    busy.value = false;
+  }
+}
+
 function fillNotifications(data: any) {
   notifications.value = data;
   Object.assign(prefs, data.preferences);
@@ -253,6 +271,14 @@ onMounted(async () => {
       <button class="btn btn-primary btn-sm mt-12" @click="savePolicy">保存空间范围</button>
     </details>
 
+    <details v-if="isOwner" class="card mb-16 danger-card">
+      <summary>重置空间共享内容</summary>
+      <p class="small muted mt-12">仅重置勾选的类别。私人原件、计划、复盘和指定成员可见的内容会保留。</p>
+      <label v-for="(label,key) in categories" :key="key" class="check-row mt-12">
+        <input type="checkbox" v-model="selected" :value="key" :disabled="busy" /> {{ label }}
+      </label>
+      <button class="btn btn-rose btn-sm mt-12" :disabled="busy || !selected.length" @click="resetSpace">重置所选内容</button>
+    </details>
     <details v-if="isOwner" class="card danger-card">
       <summary>解散空间</summary>
       <p class="small muted">将立即撤销所有人的访问。请输入完整空间名称确认，不能撤销。</p>

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 
 from ..config import Settings
 from ..crypto import Cipher
-from ..deps import get_cipher, get_current_user, get_db, get_settings
+from ..deps import get_cipher, get_current_user, get_db, get_ai_settings
 from ..library import visible_topic_rows
 from ..matching import compute_matches
 from ..services import (
@@ -44,7 +44,7 @@ def home(
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     """Deterministic, AI-independent home feed. Ordering is personalised server-side."""
     uid = user["id"]

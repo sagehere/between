@@ -453,6 +453,8 @@ def chat_completion(
             if response.status_code >= 400:
                 message = f"AI 服务返回错误（HTTP {response.status_code}）"
                 if detail:
+                    if settings.ai_api_key:
+                        detail = detail.replace(settings.ai_api_key, "[已隐藏]")
                     message += f"：{detail}"
                 raise AIUnavailable(message + "，请稍后再试。")
             data = response.json()

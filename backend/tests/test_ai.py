@@ -31,6 +31,29 @@ def _set_consent(client, category, allowed=True):
     return r.json()
 
 
+def test_ai_admin_config():
+    env, calls = make_ai_env(lambda _: ai_text_response("ok"))
+    pair = setup_couple(env)
+    a, b = pair["a"], pair["b"]
+    url = "/api/admin/ai-config"
+    config = dict(mode="admin", ai_base_url="https://new.test/v1", ai_model="new", ai_api_key="hidden-token")
+    assert b.put(url, json=config).status_code == 403
+    assert a.put(url, json=dict(config, ai_base_url="file:///test")).status_code == 422
+    assert a.put(url, json=config).is_success
+    assert config["ai_api_key"] not in a.get("/api/admin/overview").text
+    with env.raw_db() as db:
+        assert db.execute("SELECT value FROM meta WHERE key='ai_config'").fetchone()[0].startswith("enc:v1:")
+    assert a.post(url + "/test").is_success
+    assert calls[-1]["headers"]["authorization"] == "Bearer hidden-token"
+    assert b.get("/api/ai/status").json()["model"] == "new"
+    assert a.put(url, json=dict(config, ai_api_key="", ai_base_url="https://other.test")).is_success
+    assert _chat(b).is_success and "authorization" not in calls[-1]["headers"]
+    assert a.put(url, json={"mode": "off"}).is_success
+    assert not b.get("/api/ai/status").json()["configured"]
+    assert a.put(url, json={"mode": "env"}).is_success
+    assert b.get("/api/ai/status").json()["model"] == "mock-model"
+
+
 def test_ai_request_scope_consent_and_withdrawal(env, couple):
     # Rebuild a mock-AI environment with the same couple scenario in a dedicated app.
     def handler(request: httpx.Request) -> httpx.Response:
@@ -418,6 +441,14 @@ def test_ai_candidates_require_manual_approval_and_safety_source_verification():
     assert r.status_code == 200 and r.json()["candidate"]["status"] == "rejected"
     assert len(a.get("/api/lessons").json()["items"]) == 33
     assert a.post(f"/api/admin/candidates/{second_id}/approve", json={}).status_code == 409
+    pending_id = a.post("/api/admin/candidates/generate", json={"kind": "lesson", "count": 1}).json()["ids"][0]
+    for cid in (first_id, second_id, pending_id):
+        url = f"/api/admin/candidates/{cid}"
+        assert b.delete(url).status_code == 403
+        assert a.delete(url).is_success
+        assert a.delete(url).status_code == 404
+    assert a.get("/api/lessons/" + approved["id"]).is_success
+    assert a.get("/api/admin/overview").json()["pending_candidates"] == 0
     # Admin can still explicitly create safety content only when reviewed with sources.
     bad = a.post(
         "/api/admin/content/lessons",

@@ -29,6 +29,14 @@ def get_db(request: Request) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def get_ai_settings(settings: Settings = Depends(get_settings), db=Depends(get_db), cipher=Depends(get_cipher)):
+    row = db.execute("SELECT value FROM meta WHERE key='ai_config'").fetchone()
+    if not row:
+        return settings
+    config = cipher.decrypt_json(row["value"])
+    return settings.with_changes(**config)
+
+
 def _session_account(request: Request) -> dict | None:
     settings: Settings = request.app.state.settings
     token = request.cookies.get(settings.cookie_name)

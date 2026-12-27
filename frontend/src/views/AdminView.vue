@@ -7,7 +7,9 @@ import Icon from "../components/Icon.vue";
 type Kind = "lessons" | "topics" | "creatives" | "templates";
 import PushAdmin from "../components/PushAdmin.vue";
 
-type MainTab = "push" | "content" | "candidates" | "library";
+import AiAdmin from "../components/AiAdmin.vue";
+
+type MainTab = "ai" | "push" | "content" | "candidates" | "library";
 
 const kinds: { key: Kind; label: string; singular: string; icon: string }[] = [
   { key: "lessons", label: "课程", singular: "课程", icon: "book" },
@@ -414,6 +416,17 @@ async function approveCandidate() {
   }
 }
 
+async function removeCandidate(candidate: any) {
+  if (!window.confirm("永久删除候选稿「" + candidateTitle(candidate) + "」和审核备注？已收录的正式内容会保留。")) return;
+  try {
+    await del("/api/admin/candidates/" + candidate.id);
+    await Promise.all([loadCandidates(), loadOverview()]);
+    toast("候选稿已删除", "success");
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  }
+}
+
 async function rejectCandidate(candidate: any) {
   if (!window.confirm(`确定拒绝候选稿「${candidateTitle(candidate)}」吗？它不会被收录进正式内容库。`)) return;
   try {
@@ -539,8 +552,10 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
           <span v-if="pendingCount" class="pending-dot">{{ pendingCount }}</span>
         </button>
         <button type="button" class="chip" :class="{ active: mainTab === 'library' }" @click="switchMain('library')"><Icon name="upload" :size="15" /> 导入 / 导出</button>
+        <button type="button" class="chip" :class="{ active: mainTab === 'ai' }" @click="switchMain('ai')">AI 服务</button>
         <button type="button" class="chip" :class="{ active: mainTab === 'push' }" @click="switchMain('push')">推送配置</button>
       </div>
+      <AiAdmin v-if="mainTab === 'ai'" :config="overview.ai" @saved="loadOverview" />
       <PushAdmin v-if="mainTab === 'push'" />
 
       <!-- ============ content ============ -->
@@ -646,7 +661,7 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
           <button type="button" class="btn btn-primary btn-sm mt-12" :disabled="generating || !overview.ai.configured" @click="generateCandidates">
             <span v-if="generating" class="spinner"></span><Icon v-else name="sparkle" :size="15" /> {{ generating ? "AI 正在起草候选稿…" : "生成候选稿" }}
           </button>
-          <p v-if="!overview.ai.configured" class="small faint mt-8">AI 接口尚未配置，因此暂时无法生成候选稿。部署者可在环境变量中配置 OpenAI 兼容接口。</p>
+          <p v-if="!overview.ai.configured" class="small faint mt-8">AI 接口尚未配置，因此暂时无法生成候选稿。请在「AI 服务」中配置 OpenAI 兼容接口。</p>
         </details>
 
         <div class="candidate-toolbar">
@@ -680,6 +695,7 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
             <div class="candidate-actions">
               <button type="button" class="btn btn-soft btn-sm" @click="openCandidate(candidate)"><Icon name="eye" :size="14" /> {{ candidate.status === "pending" ? "预览 / 修改 / 审核" : "查看详情" }}</button>
               <button v-if="candidate.status === 'pending'" type="button" class="btn btn-rose btn-sm" @click="rejectCandidate(candidate)"><Icon name="x" :size="14" /> 拒绝</button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="removeCandidate(candidate)">删除</button>
               <span v-if="candidate.review_note" class="small faint">审核备注：{{ candidate.review_note }}</span>
             </div>
           </article>

@@ -93,10 +93,27 @@ try {
   await bob.locator(".hero-title").waitFor();
   await shot(bob, "02-bob-home.png");
 
+  await alice.goto(base + "/admin");
+  await alice.getByRole("button", { name: "AI 服务", exact: true }).click();
+  await alice.locator(".ai-config select").selectOption("admin");
+  await alice.locator(".ai-config input[type=url]").fill("https://example.invalid/v1");
+  await alice.getByLabel("模型 ID").fill("offline-test");
+  await alice.getByRole("button", { name: "保存配置" }).click();
+  await alice.locator(".ai-config").getByText("offline-test").waitFor();
+  await alice.locator(".ai-config select").selectOption("off");
+  await alice.getByRole("button", { name: "保存配置" }).click();
+  await alice.locator(".ai-config").getByText("已停用").waitFor();
+
   // Both members explicitly choose the first topic, then see the common match.
   for (const [page, name] of [[alice, "alice"], [bob, "bob"]]) {
     await page.goto(`${base}/s/${spaceId}/explore?tab=preferences`, { waitUntil: "networkidle" });
     await page.locator(".swipe-card").waitFor();
+    if (name === "alice") {
+      await page.getByLabel("空间笔记正文").fill("一起讨论第一张卡");
+      await page.getByRole("button", { name: "发布笔记" }).click();
+    }
+    await page.getByText("一起讨论第一张卡", { exact: true }).waitFor();
+    await page.getByText("相关创意", { exact: true }).waitFor();
     await page.locator(".choice-btn.interested").click();
     await page.waitForTimeout(350);
     console.log(`${name} answered first preference`);
@@ -104,6 +121,20 @@ try {
   await alice.goto(`${base}/s/${spaceId}/explore?tab=matches`, { waitUntil: "networkidle" });
   await alice.locator(".match-card").first().waitFor();
   await shot(alice, "03-match.png");
+
+  await alice.goto(base + "/s/" + spaceId + "/explore?tab=courses");
+  await alice.locator(".lesson-grid a").first().click();
+  await alice.getByLabel("空间笔记正文").fill("课程补充");
+  await alice.getByRole("button", { name: "发布笔记" }).click();
+  await alice.getByText("课程补充", { exact: true }).waitFor();
+  const lessonURL = alice.url();
+  await alice.goto(base + "/s/" + spaceId + "/settings");
+  await alice.getByText("重置空间共享内容", { exact: true }).click();
+  await alice.getByLabel("课程笔记", { exact: true }).check();
+  await alice.getByRole("button", { name: "重置所选内容" }).click();
+  await alice.getByText("已重置所选共享内容").waitFor();
+  await alice.goto(lessonURL, { waitUntil: "networkidle" });
+  if (await alice.getByText("课程补充", { exact: true }).count()) throw new Error("reset failed");
 
   // A third member is visible to both existing members and included in a new plan.
   const carolInvite = await inviteLink(alice, spaceId);
@@ -113,6 +144,15 @@ try {
   });
   const carol = await registerViaInvite(carolContext, carolInvite, "carol");
   await carol.locator(".hero-title").waitFor();
+  if (await carol.locator(".topbar .user-chip").isVisible()) throw new Error("duplicate mobile avatar");
+  await carol.locator(".top-space select").waitFor();
+  await carol.locator(".toast-item").first().waitFor({ state: "hidden" });
+  await shot(carol, "mobile-space.png");
+  await carol.setViewportSize({width:320, height:720});
+  await carol.locator(".top-space select").evaluate(el => el.selectedOptions[0].textContent = "这是一个特别长的空间名称用来检查手机显示效果");
+  if (await carol.locator(".topbar").evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("header overflow");
+  await shot(carol, "mobile-long-name.png");
+  await carol.setViewportSize({width:390, height:844});
   await alice.goto(`${base}/s/${spaceId}/plans/new`, { waitUntil: "networkidle" });
   await alice.locator(".plan-form").waitFor();
   await alice.locator('.plan-form input[type="text"]').first().fill("三个人的新计划");

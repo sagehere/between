@@ -863,6 +863,10 @@ input[type="file"] {
   pointer-events: none;
   width: min(92vw, 480px);
 }
+@media (max-width: 899px) {
+  body:has(.topbar.in-space) .toast-host { top: calc(70px + env(safe-area-inset-top)); }
+}
+
 .toast-item {
   pointer-events: auto;
   max-width: 100%;

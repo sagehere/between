@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { errorMessage, get, put } from "../api";
 import { store, toast } from "../store";
 import { CHOICE_HINTS, CHOICE_LABELS, INTENSITY_LABELS } from "../utils";
+import SpaceNotes from "../components/SpaceNotes.vue";
 import Icon from "../components/Icon.vue";
 
 type TabKey = "courses" | "creatives" | "preferences" | "map" | "matches";
@@ -14,8 +15,7 @@ const router = useRouter();
 
 const tabs: { key: TabKey; label: string; icon: string }[] = [
   { key: "courses", label: "课程", icon: "book" },
-  { key: "creatives", label: "创意库", icon: "sparkle" },
-  { key: "preferences", label: "偏好卡", icon: "layers" },
+  { key: "preferences", label: "偏好与创意", icon: "layers" },
   { key: "map", label: "探索地图", icon: "compass" },
   { key: "matches", label: "共同发现", icon: "heart" },
 ];
@@ -118,6 +118,9 @@ const dragY = ref(0);
 let dragStart = { x: 0, y: 0 };
 const currentTopic = computed<any | null>(() => topicsData.value?.[topicIndex.value] || null);
 const answeredCount = computed(() => Object.keys(prefsMap.value).length);
+const related = computed(() => (creativesData.value?.items || []).filter(
+  (item: any) => item.topic_ids.includes(currentTopic.value?.id)
+));
 const totalTopics = computed(() => topicsData.value?.length || 0);
 const unansweredCount = computed(() => Math.max(0, totalTopics.value - answeredCount.value));
 const progressPercent = computed(() => (totalTopics.value ? Math.round((answeredCount.value / totalTopics.value) * 100) : 0));
@@ -329,7 +332,7 @@ async function loadMatches() {
 async function loadActive() {
   if (tab.value === "courses") await loadLessons();
   else if (tab.value === "creatives") await loadCreatives();
-  else if (tab.value === "preferences") await loadPreferences();
+  else if (tab.value === "preferences") await Promise.all([loadPreferences(), loadCreatives()]);
   else if (tab.value === "map") await loadMap();
   else if (tab.value === "matches") await loadMatches();
 }
@@ -340,7 +343,6 @@ watch(
     const next = normalizeTab(value);
     if (next !== tab.value) {
       tab.value = next;
-      loadActive();
     }
   },
 );
@@ -368,11 +370,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         type="button"
         role="tab"
         class="chip chip-soft"
-        :class="{ active: tab === t.key }"
-        :aria-selected="tab === t.key"
+        :class="{ active: (tab === 'creatives' ? 'preferences' : tab) === t.key }"
+        :aria-selected="(tab === 'creatives' ? 'preferences' : tab) === t.key"
         @click="setTab(t.key)"
       >
         <Icon :name="t.icon" :size="15" /> {{ t.label }}
+      </button>
+    </div>
+
+    <div v-if="tab === 'preferences' || tab === 'creatives'" class="row between mb-12">
+      <strong>{{ tab === 'preferences' ? "偏好卡" : "全部创意" }}</strong>
+      <button class="btn btn-soft btn-sm" @click="setTab(tab === 'preferences' ? 'creatives' : 'preferences')">
+        {{ tab === 'preferences' ? "搜索全部创意" : "返回偏好卡" }}
       </button>
     </div>
 
@@ -593,6 +602,20 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
             <button v-if="unansweredCount > 0" type="button" class="link small" @click="jumpToUnanswered">还有 {{ unansweredCount }} 张未作答 · 跳过去</button>
             <span v-else class="small faint">全部完成，可以回看修改</span>
             <button type="button" class="btn btn-ghost btn-sm" :disabled="submittingChoice" @click="goTopic(1)">下一张 <Icon name="chevron-right" :size="15" /></button>
+          </div>
+          <SpaceNotes :key="currentTopic.id" kind="topic" :target="currentTopic.id" />
+          <div class="mt-16">
+            <h3>相关创意</h3>
+            <p class="small muted">按主题展示，仅供自由浏览，不代表共同匹配。</p>
+            <button v-if="creativesError" class="link" @click="loadCreatives(true)">加载失败，重新获取</button>
+            <p v-else-if="creativesLoading">正在读取创意…</p>
+            <p v-else-if="!related.length" class="small muted">该主题暂无关联创意</p>
+            <details v-for="idea in related" :key="idea.id" class="card-soft mt-8">
+              <summary>{{ idea.title }} · {{ INTENSITY_LABELS[idea.intensity] }}</summary>
+              <p class="creative-desc">{{ idea.description }}</p>
+              <p v-if="idea.caution" class="creative-caution">{{ idea.caution }}</p>
+              <RouterLink class="small link guide-entry" :to="{ path: '/guides', query: { target_kind: 'creative', target_id: idea.id } }">获取玩法指导</RouterLink>
+            </details>
           </div>
           <p class="prefs-note small faint">
             「感兴趣」= 我想试试；「可以了解」= 先学习讨论；「暂不考虑」= 现在不想；「明确拒绝」= 永远不会进入共同推荐。<br class="desktop-br" />

@@ -8,7 +8,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from .. import ai
-from ..deps import get_db, get_cipher, get_current_user, get_settings
+from ..deps import get_db, get_cipher, get_current_user, get_ai_settings
 from ..push_service import enqueue_event
 from ..utc import now_iso
 
@@ -218,5 +218,5 @@ def generate(settings, instruction, text):
 
 
 @router.post("/diary-writing")
-def writing(body: Writing, user=User, settings=Depends(get_settings)):
+def writing(body: Writing, user=User, settings=Depends(get_ai_settings)):
     return {"text": generate(settings, f"请对用户提供的日记进行{body.action}，仅输出结果。续写只输出新增部分。",body.text)}

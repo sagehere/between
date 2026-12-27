@@ -5,7 +5,7 @@ import sqlite3
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AnyHttpUrl
 
 from .. import ai
 from ..config import Settings
@@ -22,7 +22,7 @@ from ..content_admin import (
     normalize_content,
     validate_references,
 )
-from ..deps import get_db, get_settings, require_admin
+from ..deps import get_db, get_ai_settings, get_cipher, require_admin
 from ..utc import now_iso
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -80,11 +80,46 @@ def _candidate_payload(row: sqlite3.Row) -> dict:
     }
 
 
+class AIConfig(BaseModel):
+    mode: Literal["admin", "env", "off"]
+    ai_base_url: AnyHttpUrl | None = None
+    ai_model: str = Field("", max_length=200)
+    ai_api_key: str = Field("", max_length=1024, pattern=r"^[!-~]*$")
+    ai_timeout: float = Field(25, gt=0, le=600)
+    ai_max_tokens: int = Field(0, ge=0)
+
+
+@router.put("/ai-config")
+def save_ai_config(body: AIConfig, admin=Depends(require_admin), db=Depends(get_db), cipher=Depends(get_cipher)):
+    if body.mode == "env":
+        db.execute("DELETE FROM meta WHERE key='ai_config'")
+    else:
+        if body.mode == "admin":
+            url = body.ai_base_url
+            if not url or url.username or url.password or url.query or url.fragment or not body.ai_model.strip():
+                raise HTTPException(422, "请填写不含凭据或查询参数的 HTTP(S) 接口地址和模型名称")
+            config = body.model_dump(mode="json", exclude={"mode"})
+        else:
+            config = {"ai_base_url": "", "ai_model": "", "ai_api_key": ""}
+        db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('ai_config',?)", (cipher.encrypt_json(config),))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/ai-config/test")
+def test_ai_config(admin=Depends(require_admin), settings=Depends(get_ai_settings)):
+    try:
+        ai.chat_completion(settings, [{"role": "user", "content": "Reply OK"}], max_tokens=16)
+    except ai.AIUnavailable:
+        raise HTTPException(502, "连接测试失败，请检查已保存的接口、凭据和模型") from None
+    return {"ok": True}
+
+
 @router.get("/overview")
 def admin_overview(
     admin: sqlite3.Row = Depends(require_admin),
     db: sqlite3.Connection = Depends(get_db),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     counts = {}
     for kind in KINDS:
@@ -94,13 +129,20 @@ def admin_overview(
         total = db.execute(f"SELECT COUNT(*) AS n FROM {table}{scope}").fetchone()["n"]
         published = db.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE is_published = 1{scope_and}").fetchone()["n"]
         counts[kind] = {"total": total, "published": published, "hidden": total - published}
+    override = db.execute("SELECT 1 FROM meta WHERE key='ai_config'").fetchone()
+    mode = "env" if not override else ("admin" if settings.ai_configured else "off")
     pending = db.execute(
         "SELECT COUNT(*) AS n FROM content_candidates WHERE status = 'pending'"
     ).fetchone()["n"]
     return {
         "counts": counts,
         "pending_candidates": pending,
-        "ai": {"configured": settings.ai_configured, "model": settings.ai_model if settings.ai_configured else None},
+        "ai": {
+            "configured": settings.ai_configured, "model": settings.ai_model,
+            "mode": mode, "base_url": settings.ai_base_url if mode == "admin" else "",
+            "timeout": settings.ai_timeout,
+            "max_tokens": settings.ai_max_tokens, "has_key": bool(settings.ai_api_key),
+        },
         "scope_note": "内容管理与导出仅涉及教学与创意素材，不包含个人日记、问卷答案或复盘记录。",
     }
 
@@ -251,7 +293,7 @@ def admin_generate(
     body: CandidateGenerateBody,
     admin: sqlite3.Row = Depends(require_admin),
     db: sqlite3.Connection = Depends(get_db),
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(get_ai_settings),
 ) -> dict:
     if body.kind not in CANDIDATE_KIND:
         raise HTTPException(status_code=422, detail="候选稿类型只能是 lesson / creative / topic / template")
@@ -276,6 +318,14 @@ def admin_generate(
     }
 
 
+@router.delete("/candidates/{candidate_id}")
+def delete_candidate(candidate_id: int, admin=Depends(require_admin), db=Depends(get_db)):
+    if not db.execute("DELETE FROM content_candidates WHERE id=?", (candidate_id,)).rowcount:
+        raise HTTPException(404, "候选稿不存在")
+    db.commit()
+    return {"ok": True}
+
+
 @router.put("/candidates/{candidate_id}")
 def admin_update_candidate(
     candidate_id: int,
@@ -283,6 +333,7 @@ def admin_update_candidate(
     admin: sqlite3.Row = Depends(require_admin),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="候选稿不存在")
@@ -292,8 +343,8 @@ def admin_update_candidate(
         "UPDATE content_candidates SET payload = ? WHERE id = ?",
         (json.dumps(body.payload, ensure_ascii=False), candidate_id),
     )
-    db.commit()
     row = db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone()
+    db.commit()
     return _candidate_payload(row)
 
 
@@ -304,6 +355,7 @@ def admin_approve_candidate(
     admin: sqlite3.Row = Depends(require_admin),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="候选稿不存在")
@@ -339,12 +391,13 @@ def admin_approve_candidate(
             "UPDATE content_candidates SET status = 'approved', payload = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?",
             (json.dumps(payload, ensure_ascii=False), admin["id"], ts, (body.note if body else "") or "", candidate_id),
         )
+        candidate = db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone()
         db.commit()
     except ContentError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
     created = db.execute(f"SELECT * FROM {KIND_TABLE[kind]} WHERE id = ? AND deleted_at IS NULL", (item_id,)).fetchone()
-    return {"approved": True, "item": admin_serialize(kind, created), "candidate": _candidate_payload(db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone())}
+    return {"approved": True, "item": admin_serialize(kind, created), "candidate": _candidate_payload(candidate)}
 
 
 @router.post("/candidates/{candidate_id}/reject")
@@ -354,6 +407,7 @@ def admin_reject_candidate(
     admin: sqlite3.Row = Depends(require_admin),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="候选稿不存在")
@@ -363,5 +417,6 @@ def admin_reject_candidate(
         "UPDATE content_candidates SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?",
         (admin["id"], now_iso(), (body.note if body else "") or "", candidate_id),
     )
+    candidate = db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone()
     db.commit()
-    return {"rejected": True, "candidate": _candidate_payload(db.execute("SELECT * FROM content_candidates WHERE id = ?", (candidate_id,)).fetchone())}
+    return {"rejected": True, "candidate": _candidate_payload(candidate)}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -31,6 +32,36 @@ from ..utc import now_iso
 
 router = APIRouter(prefix="/api/spaces", tags=["spaces"])
 invitation_router = APIRouter(prefix="/api/invitations", tags=["invitations"])
+
+
+class ResetBody(BaseModel):
+    categories: set[Literal["diary", "guides", "moments", "lesson", "topic"]] = Field(min_length=1)
+
+
+@router.post("/{space_id}/reset")
+def reset_space(body: ResetBody, user=Depends(require_space_owner), db=Depends(get_db), cipher=Depends(get_cipher)):
+    sid = user["space_id"]
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM spaces WHERE id=? AND owner_id=?", (sid, user["id"])).fetchone():
+            raise HTTPException(403, "仅现任所有者可重置空间")
+        if "diary" in body.categories:
+            db.execute("DELETE FROM shared_snapshots WHERE space_id=?", (sid,))
+            db.execute("DELETE FROM inbox WHERE space_id=? AND resource_type='record'", (sid,))
+            db.execute("""UPDATE notification_outbox SET status='cancelled', title_enc='', last_error='分享已撤回'
+                          WHERE space_id=? AND resource_type='record' AND status IN ('pending','sending')""", (sid,))
+        if "guides" in body.categories:
+            db.execute("UPDATE play_guides SET shared_at=NULL WHERE space_id=? AND shared_at IS NOT NULL", (sid,))
+        if "moments" in body.categories:
+            for row in db.execute("SELECT id,data FROM moments WHERE space_id=?", (sid,)).fetchall():
+                data = cipher.decrypt_json(row["data"])
+                if data["scope"] == "space":
+                    data.update(scope="private", viewers=[], editors=[])
+                    db.execute("UPDATE moments SET data=?, revision=revision+1 WHERE id=?",
+                               (cipher.encrypt_json(data), row["id"]))
+        for kind in body.categories & {"lesson", "topic"}:
+            db.execute("DELETE FROM space_notes WHERE space_id=? AND kind=?", (sid, kind))
+    return {"ok": True}
 
 
 class SpaceCreate(BaseModel):

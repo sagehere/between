@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
+import pytest
 
 from support import (
     Env,
@@ -44,6 +45,70 @@ def _add_third(env: Env, owner, sid: int):
     assert owner.patch(f"/api/spaces/{sid}", json={"max_members": 3}).status_code == 200
     token = _invite(owner, sid)
     return _join_new(env, token, "carol")
+
+
+def test_space_notes_and_owner_reset(env, couple):
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    base = f"/api/spaces/{sid}"
+    topic = base + "/notes/topic/t001"
+    lesson = base + "/notes/lesson/" + a.get("/api/lessons").json()["items"][0]["id"]
+    assert a.post(topic, json={"text": "   "}).status_code == 422
+    assert a.post(base + "/notes/topic/unknown", json={"text": "abc"}).status_code == 404
+    nid = b.post(topic, json={"text": "note-private-body"}).json()["id"]
+    url = f"{topic}/{nid}"
+    with env.raw_db() as db:
+        assert db.execute("SELECT body_enc FROM space_notes").fetchone()[0].startswith("enc:v1:")
+    assert a.get(topic).json()["items"][0]["text"] == "note-private-body"
+    assert a.put(url, json={"text": "overwrite"}).status_code == 404
+    assert a.delete(url).status_code == 404
+    c, _ = _add_third(env, a, sid)
+    assert b.put(url, json={"text": "updated"}).is_success
+    assert c.get(topic).json()["items"] == []
+    lid = a.post(lesson, json={"text": "lesson"}).json()["id"]
+    assert c.get(lesson).json()["items"][0]["text"] == "lesson"
+    other = a.post("/api/spaces", json={"name": "other"}).json()["space"]["id"]
+    other_topic = f"/api/spaces/{other}/notes/topic/t001"
+    assert a.get(other_topic).json()["items"] == []
+    assert a.post(other_topic, json={"text": "other space"}).is_success
+    reset = base + "/reset"
+    assert a.post(reset, json={"categories": ["private"]}).status_code == 422
+    assert b.post(reset, json={"categories": ["topic"]}).status_code == 403
+    assert a.post(base + "/transfer", json={"user_id": couple["bob"]["id"]}).is_success
+    assert a.post(reset, json={"categories": ["topic"]}).status_code == 403
+    assert b.post(reset, json={"categories": ["topic"]}).is_success
+    assert a.get(topic).json()["items"] == []
+    assert len(a.get(other_topic).json()["items"]) == 1
+    assert a.delete(f"{lesson}/{lid}").is_success
+
+
+def test_reset_keeps_private_originals(env, couple):
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    entry = b.post("/api/diary", json={"title": "日记", "content": "保留原文"}).json()
+    path = f"/api/diary/{entry['id']}"
+    share = b.post(path + "/share", json={"mode": "excerpt", "text": "保留原文", "discussion": True}).json()
+    comments = f"/api/snapshots/{share['id']}/comments"
+    assert a.post(comments, json={"text": "评论"}).is_success
+    for scope in ["space", "selected"]:
+        assert b.post("/api/moments", json={"title": scope, "day": "2026-01-01", "scope": scope,
+                                             "viewers": [couple["alice"]["id"]]}).is_success
+    assert len(a.get("/api/moments").json()["items"]) == 2
+    # A failed later category must roll back the earlier diary and comment removals.
+    with env.raw_db() as db:
+        db.execute("INSERT INTO moments(space_id,owner,created,data) VALUES (?,?,?,?)",
+                   (sid, couple["alice"]["id"], entry["created_at"], "bad"))
+    with pytest.raises(ValueError, match="invalid encrypted payload"):
+        a.post(f"/api/spaces/{sid}/reset", json={"categories": ["diary", "moments"]})
+    assert len(a.get(comments).json()["items"]) == 1
+    with env.raw_db() as db:
+        db.execute("DELETE FROM moments WHERE data='bad'")
+    assert a.post(f"/api/spaces/{sid}/reset", json={"categories": ["moments", "diary", "guides"]}).is_success
+    assert a.get("/api/snapshots").json()["items"] == []
+    assert a.get(comments).status_code == 404
+    assert "保留原文" in b.get("/api/diary").text
+    assert [m["title"] for m in a.get("/api/moments").json()["items"]] == ["selected"]
+    assert len(b.get("/api/moments").json()["items"]) == 2
 
 
 def test_multiple_spaces_roles_and_capacity(env):
@@ -360,6 +425,10 @@ def test_ai_guides_are_scoped_private_and_minimal():
     c, _ = _add_third(env, a, sid)
     assert c.get(f"/api/spaces/{sid}/guides/{guide_id}").status_code == 404
     assert all(item["id"] != guide_id for item in c.get(f"/api/spaces/{sid}/guides").json()["items"])
+    assert a.post(f"/api/spaces/{sid}/reset", json={"categories": ["guides"]}).is_success
+    assert b.get(f"/api/spaces/{sid}/guides/{guide_id}").status_code == 404
+    assert a.get(f"/api/spaces/{sid}/guides/{guide_id}").is_success
+    assert a.post(f"/api/spaces/{sid}/guides/{guide_id}/share").is_success
     assert a.delete(f"/api/spaces/{sid}/guides/{guide_id}/share").status_code == 200
     assert b.get(f"/api/spaces/{sid}/guides/{guide_id}").status_code == 404
 
@@ -567,10 +636,22 @@ def test_dual_push_scope_binding_and_retraction():
     assert a.post(verify, json={"code": code}).status_code == 409
     assert b.post(verify, json={"code": code}).status_code == 200
     assert b.post(verify, json={"code": code}).status_code == 409
+    before = len(calls)
+    assert channels.poll(env.settings, Cipher(env.encryption_key), None, 0) == (None, 0)
+    assert len(calls) == before
     link = b.post("/api/push/telegram/bind").json()["url"]
     updates.append({"update_id": 42, "message": {"chat": {"type": "private", "id": 89},
                     "text": "/start " + link.split("=")[1]}})
+    throttle = True
+    with pytest.raises(channels.PushError) as failure:
+        channels.poll(env.settings, Cipher(env.encryption_key), None, 0)
+    assert failure.value.retry_after == 90 and failure.value.code == 429
+    assert "发送绑定验证码失败" in failure.value.message and "123:test" not in failure.value.message
+    throttle = False
     assert channels.poll(env.settings, Cipher(env.encryption_key), None, 0)[1] == 43
+    before = len(calls)
+    assert channels.poll(env.settings, Cipher(env.encryption_key), None, 0) == (None, 0)
+    assert len(calls) == before
     code = bodies[-1]["text"].splitlines()[1][:6]
     assert b.post("/api/push/telegram/verify", json={"code": code}).status_code == 200
     bodies.clear()

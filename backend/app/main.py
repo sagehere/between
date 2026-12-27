@@ -15,7 +15,7 @@ from . import channels, push_service
 from .config import Settings, load_settings
 from .crypto import Cipher
 from .db import connect, init_db
-from .routes import admin, ai_routes, auth, content, guides, home, library, plans, preferences, push, records, spaces
+from .routes import admin, ai_routes, auth, content, guides, home, library, notes, plans, preferences, push, records, spaces
 from .seed import seed_all
 
 logger = logging.getLogger("between")
@@ -45,14 +45,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         async def receive():
             sender, offset = None, 0
+            failures = 0
             while True:
                 try:
                     sender, offset = await asyncio.to_thread(channels.poll, settings, cipher, sender, offset)
+                    if failures and sender:
+                        logger.info("Telegram 轮询已恢复")
+                    failures = 0
                     if not sender:
-                        await asyncio.sleep(5)
-                except Exception:
-                    logger.warning("Telegram 轮询失败，请检查网络、凭据和 Webhook 冲突")
-                    await asyncio.sleep(15)
+                        await asyncio.sleep(3)
+                except Exception as exc:
+                    failures += 1
+                    delay = min(60, 5 * 2 ** min(failures - 1, 4))
+                    reason = type(exc).__name__
+                    if isinstance(exc, channels.PushError):
+                        delay = max(delay, exc.retry_after)
+                        reason = f"{exc.message}，状态码 {exc.code or '未知'}"
+                        if exc.code == 409:
+                            reason += "，检查 Webhook 或重复轮询实例"
+                        elif exc.code in (401, 404):
+                            reason += "，检查机器人凭据"
+                    if failures == 1 or failures % 10 == 0:
+                        logger.warning("Telegram 绑定轮询失败（%s），%s 秒后重试", reason, delay)
+                    await asyncio.sleep(delay)
 
         task = asyncio.gather(worker(), receive()) if settings.notification_worker_enabled else asyncio.create_task(worker())
         try:
@@ -112,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(router)
     for router in (
         content.router,
+        notes.router,
         guides.router,
         library.router,
         push.space_router,

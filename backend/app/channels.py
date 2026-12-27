@@ -79,8 +79,11 @@ def request(settings, url, *, body=None, headers=None, params=None):
         data = response.json()
         if not isinstance(data, dict):
             raise ValueError
-    except (httpx.HTTPError, ValueError):
-        raise PushError("推送服务连接失败或返回异常") from None
+    except httpx.HTTPError as exc:
+        # URLs may contain the bot token. Only expose the transport error type.
+        raise PushError(f"推送服务连接失败（{type(exc).__name__}）") from None
+    except ValueError:
+        raise PushError("推送服务返回异常", code=response.status_code) from None
     if response.is_success:
         if data.get("ok") is True and "result" in data:
             return data["result"]
@@ -190,6 +193,12 @@ def poll(settings, cipher, previous, offset):
         cfg = resolve(db, settings, cipher, "telegram")
         if not cfg.ready:
             return None, 0
+        waiting = db.execute(
+            """SELECT 1 FROM push_requests WHERE channel='telegram' AND sender=?
+               AND expires>? AND code_hash IS NULL LIMIT 1""", (cfg.sender, time.time())
+        ).fetchone()
+        if not waiting:
+            return None, 0
         if cfg.sender != previous:
             offset = 0
         updates = telegram(settings, cfg, "getUpdates", offset=offset, timeout=10, allowed_updates=["message"])
@@ -202,8 +211,8 @@ def poll(settings, cipher, previous, offset):
                     challenge(db, settings, cipher, cfg, command[1], str(chat["id"]))
                 except PushError as exc:
                     if exc.transient:
-                        raise
-                    logging.getLogger(__name__).warning("Telegram 拒绝发送绑定验证码")
+                        raise PushError("发送绑定验证码失败，" + exc.message, True, exc.retry_after, exc.code) from None
+                    logging.getLogger(__name__).warning("Telegram 拒绝发送绑定验证码（%s）", exc.code)
             offset = update["update_id"] + 1
         return cfg.sender, offset
     finally:

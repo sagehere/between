@@ -301,6 +301,17 @@ CREATE TABLE IF NOT EXISTS comments (
  body TEXT NOT NULL, created TEXT
 );
 CREATE INDEX IF NOT EXISTS comments_snapshot ON comments(snapshot);
+CREATE TABLE IF NOT EXISTS space_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('lesson','topic')),
+    target TEXT NOT NULL,
+    body_enc TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notes_target ON space_notes(space_id,kind,target,created_at);
+
 CREATE TABLE IF NOT EXISTS moments (
  id INTEGER PRIMARY KEY AUTOINCREMENT, space_id INTEGER REFERENCES spaces ON DELETE CASCADE,
  owner INTEGER REFERENCES users ON DELETE CASCADE, created TEXT, revision INTEGER DEFAULT 1, data TEXT NOT NULL
