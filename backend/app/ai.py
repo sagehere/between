@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from . import ai_quota
 from .config import Settings
 from .crypto import Cipher
 from .library import get_visible_topic
@@ -558,6 +559,8 @@ def feature_chat(
         + _public_knowledge(db)
     )
     messages = _messages_for(system, context, message)
+    if settings.ai_configured:
+        ai_quota.reserve(db, user["id"], settings.timezone)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
         text = chat_completion(settings, messages)
@@ -579,6 +582,8 @@ def feature_recommend(
     )
     prompt = "请给我们下一步的建议。" + (("\n用户的补充说明：" + note[:1000]) if note else "")
     messages = _messages_for(system, context, prompt)
+    if settings.ai_configured:
+        ai_quota.reserve(db, user["id"], settings.timezone)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
         text = chat_completion(settings, messages, temperature=0.6)
@@ -600,6 +605,8 @@ def feature_summary(
     )
     prompt = "请根据当前已授权且已分享的信息，写一份阶段总结。" + (("\n希望重点关注：" + focus[:500]) if focus else "")
     messages = _messages_for(system, context, prompt)
+    if settings.ai_configured:
+        ai_quota.reserve(db, user["id"], settings.timezone)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
         text = chat_completion(settings, messages, temperature=0.45)
@@ -664,6 +671,8 @@ def feature_plan_draft(
             + "\n请只给出草案，不要声称已保存或已获确认。"
         ),
     )
+    if settings.ai_configured:
+        ai_quota.reserve(db, user["id"], settings.timezone)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
         raw = chat_completion(settings, messages, temperature=0.4, json_object=True)

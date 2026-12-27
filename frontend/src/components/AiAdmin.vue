@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from "vue";
-import { errorMessage, post, put } from "../api";
+import { onMounted, reactive, ref, watch } from "vue";
+import { del, errorMessage, get, post, put } from "../api";
 import { toast } from "../store";
 
 const props = defineProps<{ config: { mode: string; configured: boolean; model: string; base_url: string; timeout: number; max_tokens: number; has_key: boolean } }>();
@@ -54,6 +54,54 @@ async function submit(test = false) {
     busy.value = false;
   }
 }
+interface Quota {
+  id: number;
+  username: string;
+  display_name: string;
+  daily_limit: number;
+  used: number;
+  is_custom: boolean;
+  draft?: number | "";
+}
+
+const quotas = ref<Quota[]>([]);
+const defaultLimit = ref(10);
+const defaultDraft = ref(10);
+const quotaBusy = ref(false);
+const timezone = ref("");
+onMounted(async () => {
+  try {
+    const data = await get("/api/admin/ai-quotas");
+    defaultDraft.value = defaultLimit.value = data.default_limit;
+    quotas.value = data.users;
+    timezone.value = data.timezone;
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  }
+});
+
+async function saveQuota(user?: Quota, reset = false) {
+  if (quotaBusy.value) return;
+  quotaBusy.value = true;
+  try {
+    if (user) {
+      const url = `/api/admin/ai-quotas/${user.id}`;
+      const data = reset ? await del(url) : await put(url, { daily_limit: user.draft ?? user.daily_limit });
+      Object.assign(user, data, { draft: undefined });
+    } else {
+      const data = await put("/api/admin/ai-quotas/default", { daily_limit: defaultDraft.value });
+      defaultLimit.value = data.default_limit;
+      for (const row of quotas.value) {
+        if (!row.is_custom) row.daily_limit = defaultLimit.value;
+      }
+    }
+    toast(reset ? "已恢复默认额度" : "每日额度已保存", "success");
+  } catch (e) {
+    toast(errorMessage(e), "error");
+  } finally {
+    quotaBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -95,6 +143,33 @@ async function submit(test = false) {
       <button type="button" class="btn btn-ghost btn-sm" :disabled="busy || fetching || !config.configured" @click="submit(true)">测试已保存的配置</button>
     </div>
   </form>
+  <section v-if="timezone" class="card ai-config">
+    <h2>AI 助手每日额度</h2>
+    <p class="small muted">默认额度适用于所有未单独设置的账号，包括新用户。设为 0 可停用。对话、推荐、总结和计划草案在所有空间共用额度，每日 0 时（{{ timezone }}）重置。</p>
+    <form class="quota-row" @submit.prevent="saveQuota()">
+      <div>
+        <strong>全局默认额度</strong>
+        <p class="small muted">当前每天 {{ defaultLimit }} 次</p>
+      </div>
+      <label>每日上限
+        <input v-model.number="defaultDraft" type="number" min="0" max="2147483647" required :disabled="quotaBusy" />
+      </label>
+      <button class="btn btn-primary btn-sm" :disabled="quotaBusy">保存默认</button>
+    </form>
+    <form v-for="user in quotas" :key="user.id" class="quota-row" @submit.prevent="saveQuota(user)">
+      <div>
+        <strong>{{ user.display_name }}（@{{ user.username }}）</strong>
+        <p class="small muted">{{ user.is_custom ? "单独设置" : "跟随默认" }} · 今日已用 {{ user.used }}/{{ user.daily_limit }} 次</p>
+      </div>
+      <label>每日上限
+        <input v-model.number="user.draft" :placeholder="String(user.daily_limit)" type="number" min="0" max="2147483647" required :disabled="quotaBusy" />
+      </label>
+      <div class="quota-actions">
+        <button class="btn btn-primary btn-sm" :disabled="quotaBusy">单独保存</button>
+        <button v-if="user.is_custom" type="button" class="btn btn-ghost btn-sm" :disabled="quotaBusy" @click="saveQuota(user, true)">恢复默认</button>
+      </div>
+    </form>
+  </section>
 </template>
 
 <style scoped>
@@ -102,4 +177,7 @@ async function submit(test = false) {
 .ai-config label { display:grid; gap:6px; min-width:0 }
 .ai-config .key-choice { display:flex; align-items:center }
 .ai-config select { min-width:0; max-width:100% }
+.quota-row { display:grid; grid-template-columns:1fr 6rem auto; align-items:center; gap:10px; overflow-wrap:anywhere }
+.quota-actions { display:grid; gap:4px }
+.quota-row input { min-width:0; width:100% }
 </style>

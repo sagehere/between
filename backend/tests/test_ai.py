@@ -103,6 +103,8 @@ def test_ai_request_scope_consent_and_withdrawal(env, couple):
     c = setup_couple(ai_env)
     a, b = c["a"], c["b"]
     alice, bob = c["alice"], c["bob"]
+    # This consent scenario exercises more than ten consecutive requests.
+    assert a.put(f"/api/admin/ai-quotas/{alice['id']}", json={"daily_limit": 30}).is_success
     # Shared data of various kinds, with clearly distinguishable secrets.
     a.put("/api/preferences/t001", json={"choice": "interested"})
     b.put("/api/preferences/t001", json={"choice": "interested"})
@@ -603,3 +605,75 @@ def test_upstream_400_detail_is_surfaced_in_error():
     detail = r.json()["detail"]
     assert "HTTP 400" in detail and "does not exist" in detail
     assert len(calls) == 1  # unrelated 400s are not retried
+
+
+def test_daily_assistant_quota(monkeypatch):
+    from datetime import datetime, timezone
+    from app import utc
+
+    env, calls = make_ai_env(lambda _: ai_text_response("ok"))
+    pair = setup_couple(env)
+    a, b = pair["a"], pair["b"]
+    path = "/api/admin/ai-quotas"
+    target = f"{path}/{pair['bob']['id']}"
+    assert b.get(path).status_code == 403
+    assert b.put(target, json={"daily_limit": 99}).status_code == 403
+    assert a.put(target, json={"daily_limit": -1}).status_code == 422
+    assert b.get("/api/ai/status").json()["quota"]["remaining"] == 10
+    # Only patch the quota clock, leaving session expiry unchanged.
+    from app import ai_quota
+    clock = datetime(2026, 1, 1, 15, 59, 59, tzinfo=timezone.utc)
+    monkeypatch.setattr(ai_quota, "local_now", lambda tz: clock.astimezone(utc.ZoneInfo(tz)))
+    assert a.put(target, json={"daily_limit": 1}).is_success
+    assert _chat(b, " ").status_code == 422
+    assert _chat(b).is_success
+    assert _chat(b).status_code == 429
+    assert b.post("/api/ai/recommend", json={}).status_code == 429
+    assert len(calls) == 1
+    assert _chat(a).is_success
+    assert a.put(target, json={"daily_limit": 2}).json()["used"] == 1
+    assert b.get("/api/ai/status").json()["quota"]["remaining"] == 1
+    clock = clock.replace(hour=16, minute=0, second=0)
+    assert b.get("/api/ai/status").json()["quota"]["remaining"] == 2
+    assert _chat(b).is_success
+    assert a.put(target, json={"daily_limit": 0}).is_success
+    assert _chat(b).status_code == 429
+
+
+def test_concurrent_assistant_quota():
+    from concurrent.futures import ThreadPoolExecutor
+
+    env, calls = make_ai_env(lambda _: ai_text_response("ok"))
+    a = setup_couple(env)["a"]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        statuses = list(pool.map(lambda _: _chat(a).status_code, range(14)))
+    assert statuses.count(200) == len(calls) == 10
+    assert statuses.count(429) == 4
+
+
+def test_default_limit_and_individual_override():
+    env, calls = make_ai_env(lambda _: ai_text_response("ok"))
+    pair = setup_couple(env)
+    a, b = pair["a"], pair["b"]
+    path = "/api/admin/ai-quotas"
+    target = f"{path}/{pair['bob']['id']}"
+    default = path + "/default"
+    assert a.get(path).json()["default_limit"] == 10
+    assert b.put(default, json={"daily_limit": 5}).status_code == 403
+    assert b.delete(target).status_code == 403
+    assert a.put(default, json={"daily_limit": -1}).status_code == 422
+    assert a.put(default, json={"daily_limit": 0}).is_success
+    assert _chat(a).status_code == _chat(b).status_code == 429
+    assert not calls
+    assert a.put(default, json={"daily_limit": 2}).is_success
+    assert _chat(a).is_success
+    assert a.put(target, json={"daily_limit": 2}).json()["is_custom"]
+    assert a.put(default, json={"daily_limit": 1}).is_success
+    assert _chat(a).status_code == 429
+    assert _chat(b).is_success
+    assert b.get("/api/ai/status").json()["quota"]["remaining"] == 1
+    reset = a.delete(target).json()
+    assert not reset["is_custom"] and reset["used"] == reset["daily_limit"] == 1
+    assert _chat(b).status_code == 429
+    assert a.put(default, json={"daily_limit": 3}).is_success
+    assert b.get("/api/ai/status").json()["quota"]["remaining"] == 2

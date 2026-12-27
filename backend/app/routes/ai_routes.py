@@ -5,7 +5,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import ai
+from .. import ai, ai_quota
 from ..config import Settings
 from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db, get_ai_settings
@@ -65,9 +65,13 @@ def update_consent(
 
 @router.get("/status")
 def ai_status(
-    user: sqlite3.Row = Depends(get_current_user), settings: Settings = Depends(get_ai_settings)
+    user: sqlite3.Row = Depends(get_current_user), settings: Settings = Depends(get_ai_settings),
+    db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
+    quota = ai_quota.quotas(db, settings.timezone, user["id"])[0]
     return {
+        "quota": {"daily_limit": quota["daily_limit"], "remaining": max(0, quota["daily_limit"] - quota["used"]),
+                  "timezone": settings.timezone},
         "configured": settings.ai_configured,
         "model": settings.ai_model if settings.ai_configured else None,
         "timeout_seconds": settings.ai_timeout,

@@ -93,6 +93,7 @@ async function sendMessage() {
     pushAssistant(errorMessage(e), { error: true });
   } finally {
     loading.value = false;
+    void loadStatus(true);
     scrollToBottom();
     nextTick(() => inputRef.value?.focus());
   }
@@ -136,6 +137,7 @@ async function runQuick(kind: string) {
     pushAssistant(errorMessage(e), { error: true });
   } finally {
     loading.value = false;
+    void loadStatus(true);
     scrollToBottom();
   }
 }
@@ -209,6 +211,9 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="status && !status.configured" class="context-offline">
               <Icon name="info" :size="14" /> AI 接口尚未配置，核心功能仍可正常使用。
+            </div>
+            <div v-else-if="status?.quota" class="context-line faint" role="status">
+              今日剩余 {{ status.quota.remaining }} / {{ status.quota.daily_limit }} 次 · 每日 0 时（{{ status.quota.timezone }}）重置
             </div>
           </div>
 

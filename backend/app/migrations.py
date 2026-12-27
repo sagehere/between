@@ -259,6 +259,12 @@ def migrate(db_path: str | Path) -> None:
         if "channel" not in _columns(conn, "user_push_preferences"):
             conn.execute("ALTER TABLE user_push_preferences RENAME TO legacy_push_preferences")
             conn.executescript(SCHEMA)
+        if "is_custom" not in _columns(conn, "ai_quotas"):
+            # Legacy first use stored 10 automatically. Unused rows were set manually.
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("ALTER TABLE ai_quotas ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE ai_quotas SET is_custom=1 WHERE daily_limit <> 10 OR day = ''")
+            conn.commit()
         _add_column(conn, "photos", "attached INTEGER DEFAULT 0", "attached")
         for table in ("diary_entries", "shared_snapshots"):
             _add_column(conn, table, "extra_enc TEXT", "extra_enc")

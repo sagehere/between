@@ -8,7 +8,7 @@ import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field, AnyHttpUrl
 
-from .. import ai
+from .. import ai, ai_quota
 from ..config import Settings
 from ..content_admin import (
     CANDIDATE_KIND,
@@ -79,6 +79,50 @@ def _candidate_payload(row: sqlite3.Row) -> dict:
         "reviewed_at": row["reviewed_at"],
         "review_note": row["review_note"],
     }
+
+
+class DailyLimit(BaseModel):
+    daily_limit: int = Field(strict=True, ge=0, le=2147483647)
+
+
+@router.get("/ai-quotas")
+def list_ai_quotas(admin=Depends(require_admin), db=Depends(get_db), settings=Depends(get_settings)):
+    return {"timezone": settings.timezone, "default_limit": ai_quota.default_limit(db),
+            "users": ai_quota.quotas(db, settings.timezone)}
+
+
+@router.put("/ai-quotas/default")
+def set_default_ai_quota(body: DailyLimit, admin=Depends(require_admin), db=Depends(get_db)):
+    with db:
+        db.execute("""INSERT INTO meta(key, value) VALUES ('ai_default_limit', ?)
+                      ON CONFLICT(key) DO UPDATE SET value = excluded.value""", (body.daily_limit,))
+    return {"default_limit": body.daily_limit}
+
+
+@router.delete("/ai-quotas/{user_id}")
+def reset_ai_quota(user_id: int, admin=Depends(require_admin),
+                   db=Depends(get_db), settings=Depends(get_settings)):
+    with db:
+        db.execute("UPDATE ai_quotas SET is_custom=0 WHERE user_id=?", (user_id,))
+        rows = ai_quota.quotas(db, settings.timezone, user_id)
+        if not rows:
+            raise HTTPException(404, "用户不存在")
+        return rows[0]
+
+
+@router.put("/ai-quotas/{user_id}")
+def set_ai_quota(user_id: int, body: DailyLimit, admin=Depends(require_admin),
+                 db=Depends(get_db), settings=Depends(get_settings)):
+    with db:
+        result = db.execute(
+            """INSERT INTO ai_quotas(user_id, daily_limit, is_custom)
+               SELECT id, ?, 1 FROM users WHERE id = ?
+               ON CONFLICT(user_id) DO UPDATE SET daily_limit = excluded.daily_limit, is_custom = 1""",
+            (body.daily_limit, user_id),
+        )
+        if not result.rowcount:
+            raise HTTPException(404, "用户不存在")
+    return ai_quota.quotas(db, settings.timezone, user_id)[0]
 
 
 class AIConfig(BaseModel):
