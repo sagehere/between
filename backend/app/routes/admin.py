@@ -4,6 +4,7 @@ import json
 import sqlite3
 from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field, AnyHttpUrl
 
@@ -22,7 +23,7 @@ from ..content_admin import (
     normalize_content,
     validate_references,
 )
-from ..deps import get_db, get_ai_settings, get_cipher, require_admin
+from ..deps import get_db, get_ai_settings, get_cipher, get_settings, require_admin
 from ..utc import now_iso
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -87,6 +88,45 @@ class AIConfig(BaseModel):
     ai_api_key: str = Field("", max_length=1024, pattern=r"^[!-~]*$")
     ai_timeout: float = Field(25, gt=0, le=600)
     ai_max_tokens: int = Field(0, ge=0)
+    reuse_key: bool = False
+
+    def connection(self, db, cipher):
+        url = self.ai_base_url
+        if self.mode != "admin" or not url or url.username or url.password or url.query or url.fragment:
+            raise HTTPException(422, "请填写不含凭据或查询参数的 HTTP(S) 接口地址")
+        config = self.model_dump(mode="json", exclude={"mode", "reuse_key"})
+        if self.reuse_key and not self.ai_api_key:
+            row = db.execute("SELECT value FROM meta WHERE key='ai_config'").fetchone()
+            saved = cipher.decrypt_json(row["value"]) if row else {}
+            if saved.get("ai_base_url") != str(url) or not saved.get("ai_api_key"):
+                raise HTTPException(409, "地址或密钥已变化，请重新填写密钥")
+            config["ai_api_key"] = saved["ai_api_key"]
+        return config
+
+
+@router.post("/ai-config/models")
+def list_ai_models(body: AIConfig, admin=Depends(require_admin), db=Depends(get_db),
+                   cipher=Depends(get_cipher), settings=Depends(get_settings)):
+    config = body.connection(db, cipher)
+    base = config["ai_base_url"].rstrip("/").removesuffix("/chat/completions")
+    key = config["ai_api_key"]
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        with httpx.Client(timeout=body.ai_timeout, transport=settings.ai_transport) as client:
+            response = client.get(base + "/models", headers=headers)
+        if not response.is_success:
+            raise HTTPException(502, f"模型列表请求失败（HTTP {response.status_code}），请检查地址和密钥或手动填写模型 ID")
+        payload = response.json()
+    except httpx.TimeoutException:
+        raise HTTPException(504, "拉取模型超时，请重试或手动填写模型 ID") from None
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "无法读取模型列表，请检查接口或手动填写模型 ID") from None
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise HTTPException(502, "接口未返回兼容的模型列表，请手动填写模型 ID")
+    models = {row["id"].strip() for row in rows if isinstance(row, dict)
+              and isinstance(row.get("id"), str) and 0 < len(row["id"].strip()) <= 200}
+    return {"models": sorted(models)}
 
 
 @router.put("/ai-config")
@@ -95,10 +135,9 @@ def save_ai_config(body: AIConfig, admin=Depends(require_admin), db=Depends(get_
         db.execute("DELETE FROM meta WHERE key='ai_config'")
     else:
         if body.mode == "admin":
-            url = body.ai_base_url
-            if not url or url.username or url.password or url.query or url.fragment or not body.ai_model.strip():
-                raise HTTPException(422, "请填写不含凭据或查询参数的 HTTP(S) 接口地址和模型名称")
-            config = body.model_dump(mode="json", exclude={"mode"})
+            if not body.ai_model.strip():
+                raise HTTPException(422, "请填写模型名称")
+            config = body.connection(db, cipher)
         else:
             config = {"ai_base_url": "", "ai_model": "", "ai_api_key": ""}
         db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('ai_config',?)", (cipher.encrypt_json(config),))

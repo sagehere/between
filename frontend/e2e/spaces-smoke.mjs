@@ -95,12 +95,16 @@ try {
 
   await alice.goto(base + "/admin");
   await alice.getByRole("button", { name: "AI 服务", exact: true }).click();
-  await alice.locator(".ai-config select").selectOption("admin");
+  await alice.getByLabel("配置来源").selectOption("admin");
   await alice.locator(".ai-config input[type=url]").fill("https://example.invalid/v1");
-  await alice.getByLabel("模型 ID").fill("offline-test");
+  await alice.route("**/api/admin/ai-config/models", route => route.fulfill({ json: { models: ["offline-test", "other"] } }));
+  await alice.getByRole("button", { name: "拉取模型列表" }).click();
+  await alice.getByLabel("可用模型").selectOption("offline-test");
+  if (await alice.getByLabel("模型 ID").inputValue() !== "offline-test") throw new Error("model selection failed");
+  await alice.unroute("**/api/admin/ai-config/models");
   await alice.getByRole("button", { name: "保存配置" }).click();
-  await alice.locator(".ai-config").getByText("offline-test").waitFor();
-  await alice.locator(".ai-config select").selectOption("off");
+  await alice.locator(".ai-config .tag").filter({ hasText: "offline-test" }).waitFor();
+  await alice.getByLabel("配置来源").selectOption("off");
   await alice.getByRole("button", { name: "保存配置" }).click();
   await alice.locator(".ai-config").getByText("已停用").waitFor();
 

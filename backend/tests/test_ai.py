@@ -31,6 +31,42 @@ def _set_consent(client, category, allowed=True):
     return r.json()
 
 
+def test_admin_model_discovery():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.host == "other.test":
+            return httpx.Response(401, text="secret")
+        return httpx.Response(200, json={"data": [{"id": "z"}, {"id": "a"}, {"id": "z"}, {}, None]})
+
+    env = Env(ai_transport=httpx.MockTransport(handler))
+    pair = setup_couple(env)
+    a, b = pair["a"], pair["b"]
+    url = "/api/admin/ai-config"
+    path = url + "/models"
+    form = dict(mode="admin", ai_base_url="https://llm.test/v1/chat/completions/", ai_api_key="secret")
+    assert b.post(path, json=form).status_code == 403
+    assert a.post(path, json=dict(form, ai_base_url="file:///tmp")).status_code == 422
+    assert not calls
+    assert a.post(path, json=form).json() == {"models": ["a", "z"]}
+    assert calls[-1].method == "GET" and str(calls[-1].url) == "https://llm.test/v1/models"
+    assert calls[-1].headers["authorization"] == "Bearer secret"
+    assert not a.get("/api/ai/status").json()["configured"]
+    assert a.put(url, json=dict(form, ai_model="a")).is_success
+    reuse = dict(form, reuse_key=True, ai_api_key="")
+    assert a.post(path, json=reuse).is_success
+    assert calls[-1].headers["authorization"] == "Bearer secret"
+    assert a.put(url, json=dict(reuse, ai_model="z")).is_success
+    assert a.get("/api/ai/status").json()["model"] == "z"
+    reuse["ai_base_url"] = "https://other.test/v1"
+    assert a.post(path, json=reuse).status_code == 409
+    assert len(calls) == 2
+    failure = a.post(path, json=dict(reuse, reuse_key=False))
+    assert failure.status_code == 502 and "secret" not in failure.text
+    assert "authorization" not in calls[-1].headers
+
+
 def test_ai_admin_config():
     env, calls = make_ai_env(lambda _: ai_text_response("ok"))
     pair = setup_couple(env)
