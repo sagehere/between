@@ -112,6 +112,7 @@ onMounted(async () => {
       </div>
     </header>
 
+    <RouterLink class="btn btn-ghost mb-16" to="/privacy">我的资料 · 待取回、恢复空间与注销账号</RouterLink>
     <section id="spaces" class="card mb-16">
       <div class="section-head">
         <h2>我的空间</h2>

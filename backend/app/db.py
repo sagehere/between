@@ -4,13 +4,16 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    status TEXT NOT NULL DEFAULT 'active',
+    requested_at TEXT,
+    purge_at TEXT,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     display_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
@@ -28,8 +31,11 @@ CREATE TABLE IF NOT EXISTS ai_quotas (
 
 CREATE TABLE IF NOT EXISTS spaces (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    status TEXT NOT NULL DEFAULT 'active',
+    requested_at TEXT,
+    purge_at TEXT,
     name TEXT NOT NULL,
-    owner_id INTEGER NOT NULL REFERENCES users(id),
+    owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     max_members INTEGER NOT NULL DEFAULT 2,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -41,7 +47,11 @@ CREATE TABLE IF NOT EXISTS space_memberships (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'member',
     joined_at TEXT NOT NULL,
-    left_at TEXT
+    left_at TEXT,
+    leave_reason TEXT,
+    removed_by INTEGER,
+    retention_until TEXT,
+    data_status TEXT NOT NULL DEFAULT 'active'
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_membership
@@ -496,6 +506,40 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
     last_error TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS vault_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    membership_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    source TEXT NOT NULL,
+    payload_enc TEXT NOT NULL,
+    saved_at TEXT NOT NULL,
+    temporary INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(user_id,membership_id,kind,source,temporary)
+);
+CREATE TABLE IF NOT EXISTS data_cleanup_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    target INTEGER NOT NULL,
+    scheduled_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    completed_at TEXT,
+    UNIQUE(kind,target)
+);
+CREATE INDEX IF NOT EXISTS cleanup_due ON data_cleanup_jobs(status,scheduled_at);
+CREATE TABLE IF NOT EXISTS privacy_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS privacy_notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -520,10 +564,11 @@ CREATE INDEX IF NOT EXISTS idx_outbox_ready ON notification_outbox(status, next_
 """
 
 
-def connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=20, check_same_thread=False)
+def connect(db_path: str | Path, *, factory=sqlite3.Connection) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), timeout=20, check_same_thread=False, factory=factory)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA secure_delete = ON")
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
@@ -533,7 +578,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 
 
 def init_db(db_path: str | Path) -> None:
-    """Create a fresh v5 database or migrate a legacy single-space database.
+    """Create a fresh database or migrate a legacy single-space database.
 
     Migration is intentionally performed by ``migrations.migrate`` so that a
     partial upgrade never leaves the application serving a half-changed schema.

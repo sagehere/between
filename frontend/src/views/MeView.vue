@@ -102,6 +102,7 @@ async function doLogout() {
         </div>
       </section>
       <nav class="profile-links card mt-16" aria-label="常用入口">
+        <RouterLink to="/privacy">我的资料与隐私</RouterLink>
         <RouterLink to="/account#spaces">我的空间</RouterLink>
         <RouterLink :to="`/s/${store.spaceId}/settings`">当前空间设置</RouterLink>
         <RouterLink :to="`/s/${store.spaceId}/guides`">我的玩法指导</RouterLink>

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Iterator
+from collections.abc import Iterator
 
 from fastapi import Depends, HTTPException, Request, status
 
@@ -21,15 +21,65 @@ def get_cipher(request: Request) -> Cipher:
     return request.app.state.cipher
 
 
+class RequestConnection(sqlite3.Connection):
+    """Recheck the exact session and membership after acquiring the writer lock.
+
+    Requests may wait for an AI provider or another writer after authorization.
+    A revoked request must not recreate data, even after a rapid rejoin.
+    """
+
+    request: Request
+
+    def _guard(self, sql):
+        if self.in_transaction or not hasattr(self, "request"):
+            return False
+        user = getattr(self.request.state, "authorized", None)
+        verb = sql.lstrip().split(None, 1)[0].upper()
+        if verb == "BEGIN" and sql.strip().upper() == "BEGIN":
+            return False  # explicit read-only snapshots (export and preview)
+        if not user or verb not in {"BEGIN", "INSERT", "REPLACE", "DELETE", "UPDATE"}:
+            return False
+        cursor = super().execute("BEGIN IMMEDIATE")
+        active = (
+            super()
+            .execute(
+                """SELECT 1 FROM sessions t JOIN users u ON u.id=t.user_id
+            WHERE u.id=? AND t.token_hash=? AND t.expires_at>? AND u.status=? AND
+            (u.purge_at IS NULL OR u.purge_at>?)""",
+                (user["id"], user["token_hash"], now_iso(), user["status"], now_iso()),
+            )
+            .fetchone()
+        )
+        if not active:
+            self.rollback()
+            raise HTTPException(401, "登录状态已变更")
+        if "membership_id" in user:
+            m = active_membership(self, user["space_id"], user["id"])
+            if not m or m["membership_id"] != user["membership_id"] or m["role"] != user["space_role"]:
+                self.rollback()
+                raise HTTPException(409, "空间或成员状态已变更")
+        return cursor if verb == "BEGIN" else False
+
+    def execute(self, sql, parameters=()):
+        return self._guard(sql) or super().execute(sql, parameters)
+
+    def executemany(self, sql, parameters):
+        self._guard(sql)
+        return super().executemany(sql, parameters)
+
+
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
-    conn = connect(request.app.state.settings.db_path)
+    conn = connect(request.app.state.settings.db_path, factory=RequestConnection)
+    conn.request = request
     try:
         yield conn
     finally:
         conn.close()
 
 
-def get_ai_settings(settings: Settings = Depends(get_settings), db=Depends(get_db), cipher=Depends(get_cipher)):
+def get_ai_settings(
+    settings: Settings = Depends(get_settings), db=Depends(get_db), cipher=Depends(get_cipher)
+):
     row = db.execute("SELECT value FROM meta WHERE key='ai_config'").fetchone()
     if not row:
         return settings
@@ -47,7 +97,7 @@ def _session_account(request: Request) -> dict | None:
         row = conn.execute(
             """
             SELECT s.token_hash, s.expires_at, u.id, u.username, u.display_name,
-                   u.is_admin, u.created_at
+                   u.is_admin, u.created_at, u.status, u.purge_at
             FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ?
             """,
@@ -64,11 +114,21 @@ def _session_account(request: Request) -> dict | None:
         conn.close()
 
 
-def get_current_account(request: Request) -> dict:
+def get_restricted_account(request: Request) -> dict:
     """The account behind the session. This never implies a space role."""
     user = _session_account(request)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="请先登录")
+    if user["purge_at"] and user["purge_at"] <= now_iso():
+        raise HTTPException(401, "注销期限已过")
+    request.state.authorized = user
+    return user
+
+
+def get_current_account(request: Request) -> dict:
+    user = get_restricted_account(request)
+    if user["status"] != "active":
+        raise HTTPException(403, "账号正在注销，仅允许导出或撤销注销")
     return user
 
 
@@ -94,7 +154,7 @@ def get_current_user(request: Request) -> dict:
             rows = conn.execute(
                 """
                 SELECT space_id FROM space_memberships
-                WHERE user_id = ? AND left_at IS NULL ORDER BY space_id
+                WHERE user_id = ? AND left_at IS NULL AND space_id IN (SELECT id FROM spaces WHERE status='active') ORDER BY space_id
                 """,
                 (user["id"],),
             ).fetchall()
@@ -118,6 +178,7 @@ def get_current_user(request: Request) -> dict:
         membership_id=membership["membership_id"],
         joined_at=membership["joined_at"],
     )
+    request.state.authorized = user
     return user
 
 

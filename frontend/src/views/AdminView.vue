@@ -523,6 +523,7 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
       <div>
         <p class="eyebrow"><Icon name="settings" :size="14" /> 内容后台</p>
         <h1 class="page-title">内容与审核</h1>
+        <RouterLink to="/privacy#maintenance">系统数据维护</RouterLink>
         <p class="page-sub">维护中文课程、偏好主题、创意与复盘模板；生成并审核 AI 候选内容。这里的一切只涉及教学与创意素材，永远不包含个人日记、问卷答案或复盘记录。</p>
       </div>
     </div>

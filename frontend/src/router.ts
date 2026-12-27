@@ -7,6 +7,7 @@ const Empty = { render: () => null };
 const routes: RouteRecordRaw[] = [
   { path: "/welcome", name: "welcome", component: () => import("./views/WelcomeView.vue"), meta: { public: true } },
   { path: "/join/:token", name: "invite", component: () => import("./views/InviteView.vue"), meta: { public: true } },
+  { path: "/privacy", name: "privacy", component: () => import("./views/PrivacyView.vue") },
   { path: "/account", name: "account", component: () => import("./views/AccountView.vue") },
   { path: "/admin", name: "admin", component: () => import("./views/AdminView.vue"), meta: { admin: true } },
   { path: "/s/:spaceId/home", name: "home", component: () => import("./views/HomeView.vue") },
@@ -52,6 +53,7 @@ function legacySuffix(path: string): string | null {
 
 router.beforeEach(async (to) => {
   await bootstrap();
+  if (store.user?.purge_at && to.path !== "/privacy") return "/privacy";
   if (to.path === "/" && store.user) {
     return store.spaceId ? `/s/${store.spaceId}/home` : "/account";
   }

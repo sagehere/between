@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from ..config import Settings
-from ..deps import get_current_account, get_db, get_settings
+from ..deps import get_restricted_account, get_current_account, get_db, get_settings
 from ..security import (
     DUMMY_PASSWORD_HASH,
     clear_attempts,
@@ -124,7 +124,7 @@ def setup_status(
     db: sqlite3.Connection = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> dict:
     user_count = db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
-    space = db.execute("SELECT id, max_members FROM spaces ORDER BY id LIMIT 1").fetchone()
+    space = db.execute("SELECT id, max_members FROM spaces WHERE status='active' ORDER BY id LIMIT 1").fetchone()
     member_count = 0
     if space is not None:
         member_count = db.execute(
@@ -256,8 +256,18 @@ def login(
     if row is None or not ok:
         record_failure(db, key, settings.login_max_failures, settings.login_lock_seconds)
         raise HTTPException(status_code=401, detail="用户名或密码不正确")
+    if row["purge_at"] and row["purge_at"] <= now_iso():
+        raise HTTPException(403, "注销期限已过")
     clear_attempts(db, key)
+    db.execute("BEGIN IMMEDIATE")
+    row = db.execute(
+        "SELECT * FROM users WHERE id=? AND password_hash=?", (row["id"], password_hash)
+    ).fetchone()
+    if not row:
+        raise HTTPException(401, "账号状态已变更")
     _set_session(response, db, settings, row["id"])
+    if row["status"] != "active":
+        return {"user": dict(public_user(row), purge_at=row["purge_at"], is_admin=False), "spaces": []}
     spaces = list_spaces(db, row["id"])
     return _session_response(
         db, row["id"], row, space=spaces[0] if spaces else None
@@ -281,9 +291,11 @@ def logout(
 
 @router.get("/me")
 def me(
-    user: dict = Depends(get_current_account),
+    user: dict = Depends(get_restricted_account),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
+    if user["status"] != "active":
+        return {"user":dict(public_user(user), purge_at=user["purge_at"], is_admin=False),"spaces":[]}
     spaces = list_spaces(db, user["id"])
     return {"user": public_user(user), "spaces": spaces, "space": spaces[0] if spaces else None}
 
@@ -295,7 +307,7 @@ def rotate_invite_compat(
 ) -> dict:
     """Deprecated unscoped helper kept for the old single-space page."""
     rows = db.execute(
-        "SELECT space_id FROM space_memberships WHERE user_id = ? AND left_at IS NULL",
+        "SELECT space_id FROM space_memberships WHERE user_id = ? AND left_at IS NULL AND space_id IN (SELECT id FROM spaces WHERE status='active')",
         (account["id"],),
     ).fetchall()
     if len(rows) != 1:

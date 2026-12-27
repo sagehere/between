@@ -214,6 +214,44 @@ def _migrate_legacy(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE users")
     conn.execute("ALTER TABLE users_new RENAME TO users")
 
+def _lifecycle(conn):
+    # Old owner FKs restricted deletion even after dissolution. Preserve space
+    # IDs and the AUTOINCREMENT high water mark, including deleted IDs.
+    if any(r["name"] == "owner_id" and r["notnull"] for r in conn.execute("PRAGMA table_info(spaces)")):
+        conn.execute("PRAGMA foreign_keys=OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='spaces'").fetchone()
+            conn.execute("""CREATE TABLE spaces_v8 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                max_members INTEGER NOT NULL DEFAULT 2, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+            conn.execute(
+                """INSERT INTO spaces_v8 SELECT id,name,owner_id,max_members,created_at,updated_at FROM spaces"""
+            )
+            conn.execute("DROP TABLE spaces")
+            conn.execute("ALTER TABLE spaces_v8 RENAME TO spaces")
+            if seq:
+                conn.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='spaces'", (seq[0],))
+            if conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise RuntimeError("空间迁移外键检查失败")
+            conn.commit()
+        finally:
+            conn.rollback()
+            conn.execute("PRAGMA foreign_keys=ON")
+    for table in ("users", "spaces"):
+        _add_column(conn, table, "status TEXT NOT NULL DEFAULT 'active'", "status")
+        _add_column(conn, table, "requested_at TEXT", "requested_at")
+        _add_column(conn, table, "purge_at TEXT", "purge_at")
+    for col in (
+        "leave_reason TEXT",
+        "removed_by INTEGER",
+        "retention_until TEXT",
+        "data_status TEXT NOT NULL DEFAULT 'active'",
+    ):
+        _add_column(conn, "space_memberships", col, col.split()[0])
+
+
 def migrate(db_path: str | Path) -> None:
     conn = connect(db_path)
     conn.isolation_level = None
@@ -221,6 +259,7 @@ def migrate(db_path: str | Path) -> None:
         exists = _table_exists(conn, "users")
         if not exists:
             conn.executescript(SCHEMA)
+            _lifecycle(conn)
             conn.executescript(INDEXES)
             _set_version(conn, SCHEMA_VERSION)
             return
@@ -256,6 +295,7 @@ def migrate(db_path: str | Path) -> None:
         else:
             conn.executescript(SCHEMA)
 
+        _lifecycle(conn)
         if "channel" not in _columns(conn, "user_push_preferences"):
             conn.execute("ALTER TABLE user_push_preferences RENAME TO legacy_push_preferences")
             conn.executescript(SCHEMA)

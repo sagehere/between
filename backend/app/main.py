@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from . import channels, push_service
+from . import channels, push_service, cleanup, vault
+from .routes import privacy
 from .config import Settings, load_settings
 from .crypto import Cipher
 from .db import connect, init_db
@@ -29,12 +30,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     init_db(settings.db_path)
     conn = connect(settings.db_path)
     try:
+        cleanup.replay(conn,cipher)
+        vault.migrate_departures(conn,cipher)
+        cleanup.run_due(conn,cipher)
         seed_all(conn)
     finally:
         conn.close()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        async def maintenance():
+            while True:
+                try:
+                    await asyncio.to_thread(cleanup.maintain,settings,cipher)
+                except Exception:
+                    logger.exception("数据维护失败")
+                await asyncio.sleep(3600)
+
         async def worker():
             while True:
                 try:
@@ -69,7 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         logger.warning("Telegram 绑定轮询失败（%s），%s 秒后重试", reason, delay)
                     await asyncio.sleep(delay)
 
-        task = asyncio.gather(worker(), receive()) if settings.notification_worker_enabled else asyncio.create_task(worker())
+        task = asyncio.gather(worker(), maintenance(), *([receive()] if settings.notification_worker_enabled else []))
         try:
             yield
         finally:
@@ -123,7 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict:
         return {"status": "ok", "app": "between", "version": __version__}
 
-    for router in (auth.router, spaces.router, spaces.invitation_router, admin.router, push.account_router):
+    for router in (privacy.router, auth.router, spaces.router, spaces.invitation_router, admin.router, push.account_router):
         app.include_router(router)
     for router in (
         content.router,

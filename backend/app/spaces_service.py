@@ -31,6 +31,7 @@ def active_membership(
                s.name AS space_name, s.owner_id, s.max_members
         FROM space_memberships m JOIN spaces s ON s.id = m.space_id
         WHERE m.space_id = ? AND m.user_id = ? AND m.left_at IS NULL
+          AND s.status='active' AND EXISTS(SELECT 1 FROM users WHERE id=m.user_id AND status='active')
         """,
         (space_id, user_id),
     ).fetchone()
@@ -92,7 +93,7 @@ def list_spaces(db: sqlite3.Connection, user_id: int) -> list[dict]:
     rows = db.execute(
         """
         SELECT s.id FROM spaces s JOIN space_memberships m ON m.space_id = s.id
-        WHERE m.user_id = ? AND m.left_at IS NULL ORDER BY s.id
+        WHERE m.user_id = ? AND m.left_at IS NULL AND s.status='active' ORDER BY s.id
         """,
         (user_id,),
     ).fetchall()
@@ -143,7 +144,7 @@ def find_invitation(db: sqlite3.Connection, token: str) -> sqlite3.Row | None:
 
 
 def invitation_payload(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
-    space = db.execute("SELECT id, name, max_members FROM spaces WHERE id = ?", (row["space_id"],)).fetchone()
+    space = db.execute("SELECT id, name, max_members FROM spaces WHERE id = ? AND status='active'", (row["space_id"],)).fetchone()
     if space is None:
         raise HTTPException(status_code=404, detail="邀请不存在")
     count = member_count(db, row["space_id"])
@@ -206,9 +207,7 @@ def end_membership(
 ) -> None:
     """Revoke a membership and stop plans that depended on this participant.
 
-    The caller owns the transaction. This helper deliberately leaves shared
-    content and the departed member's private content in place; access checks
-    plus the membership period prevent future reads.
+    The caller owns the transaction and handles content and vault retention.
     """
     ts = now_iso()
     db.execute(

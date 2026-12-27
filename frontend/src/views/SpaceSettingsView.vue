@@ -15,6 +15,8 @@ const notifications = ref<any>(null);
 const prefs = reactive<Record<string, Record<string, { enabled: boolean; detail: number; include_title: boolean }>>>({});
 const policies = reactive<Record<string, { allowed: boolean; detail: number; allow_title: boolean }>>({});
 const transferTo = ref(0);
+const password=ref("");
+const leaveMode=ref("save");
 const deleteConfirm = ref("");
 const busy = ref(false);
 
@@ -103,7 +105,7 @@ async function revokeInvite(id: number) {
 }
 
 async function removeMember(id: number) {
-  if (!window.confirm("移除后，对方会立即失去这个空间的访问，涉及对方的未结束计划会暂停。确定移除吗？")) return;
+  if (!window.confirm("移除后，对方会立即失去这个空间的访问，相关计划会暂停，分享、评论、笔记和偏好会清除，对方有 30 天取回私人资料。确定移除吗？")) return;
   try {
     await api(`/api/spaces/${store.spaceId}/members/${id}`, { method: "DELETE" });
     await load();
@@ -126,9 +128,10 @@ async function transferOwner() {
 }
 
 async function leaveSpace() {
-  if (!window.confirm("退出后你将立即失去这个空间的访问。确定退出吗？")) return;
+  if (leaveMode.value==="erase" && !confirm("永久删除私人原件和本次转存的副本？此操作不可撤销。")) return;
+  if (!window.confirm("退出将立即撤回分享、删除偏好和笔记、暂停相关计划。确定按所选方式处理私人资料吗？")) return;
   try {
-    await post(`/api/spaces/${store.spaceId}/leave`, {});
+    await post(`/api/spaces/${store.spaceId}/leave`, {mode:leaveMode.value,password:password.value});
     await refreshMe();
     await router.replace("/account");
   } catch (e: any) {
@@ -138,9 +141,9 @@ async function leaveSpace() {
 
 async function deleteSpace() {
   if (!deleteConfirm.value.trim()) return;
-  if (!window.confirm("解散空间会立即撤销所有人的访问，且无法恢复。确定继续吗？")) return;
+  if (!window.confirm("冻结后立即清除偏好、邀请和授权，30 天后永久删除未转存数据。确定继续吗？")) return;
   try {
-    await api(`/api/spaces/${store.spaceId}`, { method: "DELETE", body: { confirm_name: deleteConfirm.value.trim() } });
+    await api(`/api/spaces/${store.spaceId}`, { method: "DELETE", body: { confirm_name: deleteConfirm.value.trim(), password:password.value } });
     await refreshMe();
     await router.replace("/account");
   } catch (e: any) {
@@ -225,7 +228,17 @@ onMounted(async () => {
         </select>
         <button class="btn btn-ghost btn-sm" :disabled="!transferTo" @click="transferOwner">转移</button>
       </div>
-      <button v-if="!isOwner" class="btn btn-ghost mt-12" @click="leaveSpace">退出这个空间</button>
+      <div v-if="!isOwner" class="mt-12">
+        <RouterLink to="/privacy">先导出我的数据</RouterLink>
+        <p>退出将撤回分享、删除笔记、评论与偏好。重新加入不会恢复历史授权。</p>
+        <select v-model="leaveMode" aria-label="退出时处理私人资料">
+          <option value="save">转存到个人资料库</option>
+          <option value="hold">保留 30 天供取回</option>
+          <option value="erase">永久删除私人原件和本次加入的转存副本</option>
+        </select>
+        <input v-if="leaveMode==='erase'" type="password" v-model="password" placeholder="确认当前密码" />
+        <button class="btn btn-ghost mt-12" @click="leaveSpace">退出这个空间</button>
+      </div>
     </details>
 
     <details v-if="notifications" class="card mb-16">
@@ -281,10 +294,11 @@ onMounted(async () => {
     </details>
     <details v-if="isOwner" class="card danger-card">
       <summary>解散空间</summary>
-      <p class="small muted">将立即撤销所有人的访问。请输入完整空间名称确认，不能撤销。</p>
+      <p class="small muted">立即冻结空间，暂停计划并清除偏好、邀请和授权。30 天内可在「我的资料」恢复空间，成员可转存自己的私人资料。到期将永久删除所有未转存的日记、照片及其他空间内容。请输入完整空间名称和密码。</p>
+      <input type="password" autocomplete="current-password" placeholder="当前密码" v-model="password" />
       <div class="delete-row mt-12">
         <input v-model="deleteConfirm" :placeholder="space.name" />
-        <button class="btn btn-ghost btn-sm" :disabled="deleteConfirm.trim() !== space.name" @click="deleteSpace">永久解散</button>
+        <button class="btn btn-ghost btn-sm" :disabled="deleteConfirm.trim() !== space.name" @click="deleteSpace">申请解散</button>
       </div>
     </details>
   </div>

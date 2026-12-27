@@ -32,7 +32,7 @@ export async function api<T = any>(path: string, options: ApiOptions = {}): Prom
   const spaceMatch = window.location.pathname.match(/^\/s\/(\d+)(?:\/|$)/);
   const exempt = [
     "/api/auth", "/api/admin", "/api/spaces", "/api/invitations",
-    "/api/push", "/api/health",
+    "/api/privacy", "/api/push", "/api/health",
   ];
   if (
     spaceMatch &&

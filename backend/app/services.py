@@ -134,7 +134,7 @@ def members_of(db: sqlite3.Connection, space_id: int) -> list[sqlite3.Row]:
             SELECT u.id, m.space_id, u.username, u.display_name, u.created_at,
                    m.role, m.joined_at
             FROM space_memberships m JOIN users u ON u.id = m.user_id
-            WHERE m.space_id = ? AND m.left_at IS NULL
+            WHERE m.space_id = ? AND m.left_at IS NULL AND u.status='active'
             ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, u.id
             """,
             (space_id,),
@@ -198,7 +198,7 @@ def active_participants(db: sqlite3.Connection, plan_id: str) -> list[sqlite3.Ro
             """
             SELECT u.id, u.display_name, pp.joined_version, pp.joined_at
             FROM plan_participants pp JOIN users u ON u.id = pp.user_id
-            WHERE pp.plan_id = ? AND pp.left_at IS NULL
+            WHERE pp.plan_id = ? AND pp.left_at IS NULL AND u.status='active'
             ORDER BY u.id
             """,
             (plan_id,),
@@ -280,7 +280,6 @@ def serialize_plan_brief(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.R
     state = plan_state(db, plan)
     rounds = get_current_confirmations(db, plan["id"], plan["version"])
     roles = get_roles(db, plan["id"])
-    names = {m["id"]: m["display_name"] for m in members}
     review_row = db.execute(
         "SELECT status FROM reviews WHERE plan_id = ? AND user_id = ?", (plan["id"], user_id)
     ).fetchone()

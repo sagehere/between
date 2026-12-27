@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..deps import (
@@ -14,12 +14,13 @@ from ..deps import (
     require_space_owner,
 )
 from ..crypto import Cipher
+from .. import lifecycle, cleanup
+from .privacy import lock, verify
 from ..spaces_service import (
     MAX_CAPACITY,
     MIN_CAPACITY,
     active_membership,
     create_invitation,
-    end_membership,
     find_invitation,
     invitation_payload,
     list_spaces,
@@ -85,6 +86,12 @@ class TransferBody(BaseModel):
 
 class DeleteBody(BaseModel):
     confirm_name: str
+    password: str
+
+
+class LeaveBody(BaseModel):
+    mode: Literal["save","hold","erase"]="save"
+    password: str=""
 
 
 def _clean_name(value: str) -> str:
@@ -190,16 +197,23 @@ def update_space(
 @router.delete("/{space_id}")
 def delete_space(
     body: DeleteBody,
+    request: Request,
     user: dict = Depends(require_space_owner),
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     space_id = int(user["space_id"])
-    row = db.execute("SELECT name FROM spaces WHERE id = ?", (space_id,)).fetchone()
+    verify(db, request, user, body.password)
+    lock(db, user)
+    row = db.execute(
+        "SELECT name FROM spaces WHERE id=? AND owner_id=? AND status='active'", (space_id, user["id"])
+    ).fetchone()
+    if not row:
+        raise HTTPException(409, "空间状态已变更")
     if (body.confirm_name or "").strip() != row["name"]:
         raise HTTPException(status_code=409, detail="请输入完整空间名称以确认解散")
-    db.execute("DELETE FROM spaces WHERE id = ?", (space_id,))
+    due = lifecycle.freeze(db, space_id)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "purge_at": due}
 
 
 @router.get("/{space_id}/invitations")
@@ -274,10 +288,21 @@ def remove_member(
         raise HTTPException(status_code=409, detail="不能移除空间所有者；请先转移所有权")
     db.execute("BEGIN IMMEDIATE")
     try:
-        end_membership(db, space_id, member_id, int(user["id"]), cipher)
+        current = active_membership(db, space_id, user["id"])
+        m = db.execute(
+            "SELECT * FROM space_memberships WHERE id=? AND left_at IS NULL", (target["membership_id"],)
+        ).fetchone()
+        if not current or current["role"] != "owner" or not m or m["role"] == "owner":
+            raise HTTPException(409, "成员状态已变更")
+        lifecycle.depart(db, cipher, m, user["id"], "hold")
         enqueue_event(
-            db, cipher, space_id=space_id, event_type="member_left",
-            category="membership", actor_id=int(user["id"]), resource_type="settings",
+            db,
+            cipher,
+            space_id=space_id,
+            event_type="member_left",
+            category="membership",
+            actor_id=int(user["id"]),
+            resource_type="settings",
             dedupe_key=f"member_left:{member_id}:{now_iso()}",
         )
         db.commit()
@@ -289,6 +314,8 @@ def remove_member(
 
 @router.post("/{space_id}/leave")
 def leave_space(
+    request: Request,
+    body: LeaveBody = LeaveBody(),
     user: dict = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
@@ -296,12 +323,27 @@ def leave_space(
     space_id = int(user["space_id"])
     if user.get("space_role") == "owner":
         raise HTTPException(status_code=409, detail="所有者需先转移所有权或解散空间")
-    db.execute("BEGIN IMMEDIATE")
+    if body.mode == "erase":
+        verify(db, request, user, body.password)
+    lock(db, user)
     try:
-        end_membership(db, space_id, int(user["id"]), int(user["id"]), cipher)
+        m = db.execute(
+            "SELECT * FROM space_memberships WHERE id=? AND left_at IS NULL AND role!='owner'",
+            (user["membership_id"],),
+        ).fetchone()
+        if not m:
+            raise HTTPException(409, "成员关系已变更")
+        lifecycle.depart(db, cipher, m, user["id"], body.mode)
+        if body.mode == "erase":
+            cleanup.receipt(db, "erase", m["id"], m["joined_at"])
         enqueue_event(
-            db, cipher, space_id=space_id, event_type="member_left",
-            category="membership", actor_id=int(user["id"]), resource_type="settings",
+            db,
+            cipher,
+            space_id=space_id,
+            event_type="member_left",
+            category="membership",
+            actor_id=int(user["id"]),
+            resource_type="settings",
             dedupe_key=f"member_left:{user['membership_id']}:{now_iso()}",
         )
         db.commit()
@@ -326,7 +368,12 @@ def transfer_ownership(
     ts = now_iso()
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute("UPDATE spaces SET owner_id = ?, updated_at = ? WHERE id = ?", (body.user_id, ts, space_id))
+        owner = active_membership(db, space_id, user["id"])
+        if not owner or owner["role"] != "owner" or not active_membership(db, space_id, body.user_id):
+            raise HTTPException(409, "成员关系已变更")
+        db.execute(
+            "UPDATE spaces SET owner_id = ?, updated_at = ? WHERE id = ?", (body.user_id, ts, space_id)
+        )
         db.execute(
             "UPDATE space_memberships SET role = 'member' WHERE space_id = ? AND user_id = ? AND left_at IS NULL",
             (space_id, user["id"]),
