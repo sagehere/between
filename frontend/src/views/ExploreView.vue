@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { computed, onMounted, ref, watch } from "vue";
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { errorMessage, get, put } from "../api";
 import { store, toast } from "../store";
 import { CHOICE_HINTS, CHOICE_LABELS, INTENSITY_LABELS } from "../utils";
@@ -28,7 +28,6 @@ const tab = ref<TabKey>(normalizeTab(route.query.tab));
 
 function setTab(next: TabKey) {
   if (tab.value === next) return;
-  tab.value = next;
   router.replace({ path: "/explore", query: { tab: next } });
 }
 
@@ -36,7 +35,7 @@ function setTab(next: TabKey) {
 const lessonsData = ref<any>(null);
 const lessonsLoading = ref(false);
 const lessonsError = ref("");
-const lessonCategory = ref("全部");
+const lessonCategory = ref(String(route.query.category || "全部"));
 
 async function loadLessons(force = false) {
   if (lessonsData.value && !force) return;
@@ -44,6 +43,8 @@ async function loadLessons(force = false) {
   lessonsError.value = "";
   try {
     lessonsData.value = await get("/api/lessons");
+    const anchor = route.query.focus;
+    if (anchor) requestAnimationFrame(() => document.getElementById("lesson-" + anchor)?.scrollIntoView({block:"center"}));
   } catch (e: any) {
     lessonsError.value = errorMessage(e);
   } finally {
@@ -111,13 +112,8 @@ const prefsLoading = ref(false);
 const prefsError = ref("");
 const topicIndex = ref(0);
 const submittingChoice = ref(false);
-const animDir = ref("");
-const dragging = ref(false);
-const dragX = ref(0);
-const dragY = ref(0);
-let dragStart = { x: 0, y: 0 };
 const currentTopic = computed<any | null>(() => topicsData.value?.[topicIndex.value] || null);
-const answeredCount = computed(() => Object.keys(prefsMap.value).length);
+const answeredCount = computed(() => topicsData.value?.filter(t => prefsMap.value[t.id]).length || 0);
 const related = computed(() => (creativesData.value?.items || []).filter(
   (item: any) => item.topic_ids.includes(currentTopic.value?.id)
 ));
@@ -125,19 +121,26 @@ const totalTopics = computed(() => topicsData.value?.length || 0);
 const unansweredCount = computed(() => Math.max(0, totalTopics.value - answeredCount.value));
 const progressPercent = computed(() => (totalTopics.value ? Math.round((answeredCount.value / totalTopics.value) * 100) : 0));
 const currentChoice = computed(() => (currentTopic.value ? prefsMap.value[currentTopic.value.id] || "" : ""));
-const dragDir = computed(() => {
-  const dist = Math.hypot(dragX.value, dragY.value);
-  if (dist < 30) return "";
-  if (Math.abs(dragX.value) >= Math.abs(dragY.value)) return dragX.value > 0 ? "interested" : "not_now";
-  return dragY.value < 0 ? "curious" : "skip";
-});
-const dragStyle = computed(() => {
-  if (!dragging.value) return {};
-  return {
-    transform: `translate(${dragX.value}px, ${dragY.value}px) rotate(${dragX.value / 22}deg)`,
-    transition: "none",
-  };
-});
+const listing = ref(false);
+const dates = ref<Record<string,string>>({});
+const keyword = ref("");
+const category = ref("");
+const status = ref("");
+const draft = ref("");
+const dirty = computed(() => !!draft.value && draft.value !== currentChoice.value);
+const filteredTopics = computed(() => (topicsData.value || []).filter(t => {
+  const choice = prefsMap.value[t.id];
+  return (!category.value || t.category === category.value) &&
+    (t.title + t.intro).toLowerCase().includes(keyword.value.toLowerCase()) &&
+    (!status.value || status.value === choice || status.value === (choice ? "answered" : "empty"));
+}));
+function discard() {
+  if (submittingChoice.value || (dirty.value && !window.confirm("放弃未保存的偏好修改？"))) return false;
+  draft.value = "";
+  return true;
+}
+onBeforeRouteLeave(discard);
+onBeforeRouteUpdate(discard);
 
 async function loadPreferences(force = false) {
   if (topicsData.value && !force) return;
@@ -147,7 +150,7 @@ async function loadPreferences(force = false) {
     const [topics, mine] = await Promise.all([get("/api/topics"), get("/api/preferences/me")]);
     topicsData.value = topics.items;
     const map: Record<string, string> = {};
-    for (const item of mine.items || []) map[item.topic_id] = item.choice;
+    for (const item of mine.items || []) { map[item.topic_id] = item.choice; dates.value[item.topic_id] = item.updated_at; }
     prefsMap.value = map;
     const firstUnanswered = topics.items.findIndex((t: any) => !map[t.id]);
     topicIndex.value = firstUnanswered >= 0 ? firstUnanswered : 0;
@@ -159,13 +162,13 @@ async function loadPreferences(force = false) {
 }
 
 function goTopic(delta: number) {
-  if (!topicsData.value?.length || animDir.value || submittingChoice.value) return;
+  if (!topicsData.value?.length || !discard()) return;
   const len = topicsData.value.length;
   topicIndex.value = (topicIndex.value + delta + len) % len;
 }
 
 function jumpToUnanswered() {
-  if (!topicsData.value?.length || animDir.value || submittingChoice.value) return;
+  if (!topicsData.value?.length || !discard()) return;
   const idx = topicsData.value.findIndex((t: any) => !prefsMap.value[t.id]);
   if (idx >= 0) topicIndex.value = idx;
   else toast("全部卡片都已作答，可以继续回看或修改。", "info");
@@ -183,78 +186,23 @@ function advanceAfterAnswer(answeredId: string) {
   if (any >= 0) topicIndex.value = any;
 }
 
-async function choose(choice: string) {
+async function saveChoice() {
   const topic = currentTopic.value;
-  if (!topic || submittingChoice.value || animDir.value) return;
-  if (choice === "skip") return goTopic(1);
+  if (!topic || submittingChoice.value || !dirty.value) return;
+  const first = !currentChoice.value;
   submittingChoice.value = true;
-  animDir.value = choice;
-  dragX.value = 0;
-  dragY.value = 0;
-  dragging.value = false;
   try {
-    await put(`/api/preferences/${encodeURIComponent(topic.id)}`, { choice });
-    prefsMap.value = { ...prefsMap.value, [topic.id]: choice };
-    window.setTimeout(() => {
-      advanceAfterAnswer(topic.id);
-      animDir.value = "";
-      submittingChoice.value = false;
-    }, 230);
+    const data = await put(`/api/preferences/${encodeURIComponent(topic.id)}`, { choice: draft.value });
+    prefsMap.value[topic.id] = data.choice;
+    dates.value[topic.id] = data.updated_at;
+    draft.value = "";
+    mapData.value = matchesData.value = null;
+    toast("偏好已保存", "success");
+    if (first) advanceAfterAnswer(topic.id);
   } catch (e: any) {
-    animDir.value = "";
-    submittingChoice.value = false;
     toast(errorMessage(e), "error");
-  }
-}
-
-function onPointerDown(event: PointerEvent) {
-  if (submittingChoice.value || animDir.value || !currentTopic.value) return;
-  const target = event.target as HTMLElement;
-  if (target.closest("button, a, input, textarea")) return;
-  dragging.value = true;
-  dragStart = { x: event.clientX, y: event.clientY };
-  try {
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  } catch {
-    // pointer capture is best-effort
-  }
-}
-
-function onPointerMove(event: PointerEvent) {
-  if (!dragging.value) return;
-  dragX.value = event.clientX - dragStart.x;
-  dragY.value = event.clientY - dragStart.y;
-}
-
-function onPointerUp() {
-  if (!dragging.value) return;
-  dragging.value = false;
-  const dir = dragDir.value;
-  dragX.value = 0;
-  dragY.value = 0;
-  if (dir) choose(dir);
-}
-
-function onPointerCancel() {
-  dragging.value = false;
-  dragX.value = 0;
-  dragY.value = 0;
-}
-
-function onKeydown(event: KeyboardEvent) {
-  if (tab.value !== "preferences") return;
-  const el = event.target as HTMLElement | null;
-  if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
-  const map: Record<string, string> = {
-    ArrowRight: "interested",
-    ArrowLeft: "not_now",
-    ArrowUp: "curious",
-    ArrowDown: "skip",
-  };
-  const choice = map[event.key];
-  if (choice) {
-    event.preventDefault();
-    choose(choice);
+  } finally {
+    submittingChoice.value = false;
   }
 }
 
@@ -350,9 +298,7 @@ watch(tab, () => loadActive());
 
 onMounted(() => {
   loadActive();
-  window.addEventListener("keydown", onKeydown);
 });
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
@@ -422,7 +368,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
             <RouterLink
               v-for="lesson in group.items"
               :key="lesson.id"
-              :to="`/lessons/${lesson.id}`"
+              :id="'lesson-' + lesson.id" :to="{path: '/lessons/' + encodeURIComponent(lesson.id), query: {category: lessonCategory}}"
               class="lesson-card"
               :class="{ done: lesson.progress === 'completed', started: lesson.progress === 'started' }"
             >
@@ -538,22 +484,31 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           <div class="progress-track"><div class="progress-fill" :style="{ width: `${progressPercent}%` }"></div></div>
         </div>
 
-        <div class="swipe-wrap">
+        <div class="row between">
+          <strong>{{ listing ? '全部偏好' : '卡片模式' }}</strong>
+          <button class="btn btn-ghost btn-sm" @click="discard() && (listing = !listing)">{{ listing ? '返回卡片' : '全部偏好' }}</button>
+        </div>
+        <div v-if="listing" class="pref-list">
+          <input v-model.trim="keyword" type="search" placeholder="搜索偏好主题" aria-label="搜索偏好主题" />
+          <select v-model="category" aria-label="主题分类"><option value="">全部分类</option>
+            <option v-for="c in new Set(topicsData.map(t => t.category))" :key="c">{{ c }}</option>
+          </select>
+          <select v-model="status" aria-label="回答状态"><option value="">全部状态</option>
+            <option value="answered">已回答</option><option value="empty">未回答</option>
+            <option v-for="(label,key) in CHOICE_LABELS" :key="key" :value="key">{{ label }}</option>
+          </select>
+          <button v-for="t in filteredTopics" :key="t.id" class="card-soft" @click="topicIndex = topicsData.indexOf(t); listing = false">
+            <span class="row between">{{ t.title }} <span class="tag tag-gold">{{ CHOICE_LABELS[prefsMap[t.id]] || '未回答' }}</span></span>
+            <small>{{ t.category }} {{ dates[t.id] ? ' · ' + new Date(dates[t.id]).toLocaleString() : '' }}</small>
+          </button>
+          <p v-if="!filteredTopics.length">没有符合条件的主题</p>
+        </div>
+        <div v-else class="swipe-wrap">
           <div class="swipe-stage">
-            <span class="dir-hint dir-up" :class="{ active: dragDir === 'curious' || animDir === 'curious' }">上滑 · 可以了解</span>
-            <span class="dir-hint dir-right" :class="{ active: dragDir === 'interested' || animDir === 'interested' }">右滑 · 感兴趣</span>
-            <span class="dir-hint dir-down" :class="{ active: dragDir === 'skip' }">下滑 · 跳过</span>
-            <span class="dir-hint dir-left" :class="{ active: dragDir === 'not_now' || animDir === 'not_now' }">左滑 · 暂不考虑</span>
-
             <div
               :key="currentTopic.id"
               class="swipe-card card"
-              :class="[`choice-${currentChoice}`, animDir ? `swipe-out-${animDir}` : '', { dragging }]"
-              :style="dragStyle"
-              @pointerdown="onPointerDown"
-              @pointermove="onPointerMove"
-              @pointerup="onPointerUp"
-              @pointercancel="onPointerCancel"
+              :class="`choice-${currentChoice}`"
             >
               <div class="swipe-head">
                 <span class="tag tag-lilac">{{ currentTopic.category }}</span>
@@ -574,30 +529,34 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                 :to="{ path: '/guides', query: { target_kind: 'topic', target_id: currentTopic.id } }"
                 @pointerdown.stop
               >获取这个主题的玩法指导</RouterLink>
-              <p class="swipe-tip">拖动卡片，或点按下方选项作答</p>
+              <p class="swipe-tip">点选后请保存，翻页不会修改偏好</p>
             </div>
           </div>
 
           <div class="choice-buttons">
-            <button type="button" class="choice-btn interested" :disabled="submittingChoice" @click="choose('interested')">
+            <button type="button" class="choice-btn interested" :disabled="submittingChoice" :aria-pressed="(draft || currentChoice) === 'interested'" @click="draft = 'interested'">
               <span class="choice-icon"><Icon name="heart" :size="19" /></span>
               <span><strong>{{ CHOICE_LABELS.interested }}</strong><small>{{ CHOICE_HINTS.interested }}</small></span>
             </button>
-            <button type="button" class="choice-btn curious" :disabled="submittingChoice" @click="choose('curious')">
+            <button type="button" class="choice-btn curious" :disabled="submittingChoice" :aria-pressed="(draft || currentChoice) === 'curious'" @click="draft = 'curious'">
               <span class="choice-icon"><Icon name="compass" :size="19" /></span>
               <span><strong>{{ CHOICE_LABELS.curious }}</strong><small>{{ CHOICE_HINTS.curious }}</small></span>
             </button>
-            <button type="button" class="choice-btn not_now" :disabled="submittingChoice" @click="choose('not_now')">
+            <button type="button" class="choice-btn not_now" :disabled="submittingChoice" :aria-pressed="(draft || currentChoice) === 'not_now'" @click="draft = 'not_now'">
               <span class="choice-icon"><Icon name="clock" :size="19" /></span>
               <span><strong>{{ CHOICE_LABELS.not_now }}</strong><small>{{ CHOICE_HINTS.not_now }}</small></span>
             </button>
-            <button type="button" class="choice-btn refuse" :disabled="submittingChoice" @click="choose('refuse')">
+            <button type="button" class="choice-btn refuse" :disabled="submittingChoice" :aria-pressed="(draft || currentChoice) === 'refuse'" @click="draft = 'refuse'">
               <span class="choice-icon"><Icon name="x" :size="19" /></span>
               <span><strong>{{ CHOICE_LABELS.refuse }}</strong><small>{{ CHOICE_HINTS.refuse }}</small></span>
             </button>
           </div>
 
+          <button class="btn btn-primary save-pref" :disabled="!dirty || submittingChoice" @click="saveChoice">
+            {{ submittingChoice ? '保存中…' : dirty ? '保存偏好 · ' + CHOICE_LABELS[draft] : '保存偏好' }}
+          </button>
           <div class="swipe-nav">
+            <button v-if="!currentChoice" class="link" @click="goTopic(1)">跳过</button>
             <button type="button" class="btn btn-ghost btn-sm" :disabled="submittingChoice" @click="goTopic(-1)"><Icon name="chevron-left" :size="15" /> 上一张</button>
             <button v-if="unansweredCount > 0" type="button" class="link small" @click="jumpToUnanswered">还有 {{ unansweredCount }} 张未作答 · 跳过去</button>
             <span v-else class="small faint">全部完成，可以回看修改</span>
@@ -619,7 +578,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
           </div>
           <p class="prefs-note small faint">
             「感兴趣」= 我想试试；「可以了解」= 先学习讨论；「暂不考虑」= 现在不想；「明确拒绝」= 永远不会进入共同推荐。<br class="desktop-br" />
-            同一主题不必等整套问卷完成，只要所有当前成员都明确作答并出现共同匹配，推荐就会出现。方向键 ← 暂不考虑、→ 感兴趣、↑ 可以了解、↓ 跳过。明确拒绝请点按按钮。
+            同一主题不必等整套问卷完成，只要所有当前成员都明确作答并出现共同匹配，推荐就会出现。可随时从「全部偏好」查看和修改。
           </p>
         </div>
       </template>
@@ -843,25 +802,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 /* preferences */
 .prefs-status { margin-bottom: 12px; padding: 0 4px; }
 .swipe-wrap { max-width: 600px; margin: 0 auto; }
-.swipe-stage { position: relative; padding: 34px 0; }
-.dir-hint {
-  position: absolute;
-  z-index: 2;
-  font-size: 11.5px;
-  letter-spacing: 0.06em;
-  color: var(--faint);
-  transition: color 0.18s ease, text-shadow 0.18s ease, transform 0.18s ease;
-  pointer-events: none;
-  white-space: nowrap;
-}
-.dir-hint.active { color: var(--gold); text-shadow: 0 0 16px rgba(245, 206, 134, 0.55); }
-.dir-up { top: 8px; left: 50%; transform: translateX(-50%); }
-.dir-up.active { transform: translateX(-50%) translateY(-2px); }
-.dir-down { bottom: 8px; left: 50%; transform: translateX(-50%); }
-.dir-down.active { transform: translateX(-50%) translateY(2px); }
-.dir-left, .dir-right { top: 50%; writing-mode: vertical-rl; transform: translateY(-50%); letter-spacing: 0.14em; }
-.dir-left { left: 4px; }
-.dir-right { right: 4px; }
+.swipe-stage { padding: 16px 0; }
+.pref-list { display:grid; gap:10px; margin-top:16px }
+.pref-list button { text-align:left; color:inherit; padding:14px; cursor:pointer }
+.pref-list small { display:block; margin-top:6px; color:var(--muted) }
+.choice-btn[aria-pressed=true] { outline:2px solid var(--gold); background:#453651 }
+.save-pref { width:100%; margin-top:16px }
 .swipe-card {
   margin: 0 34px;
   padding: 22px 22px 18px;
@@ -871,28 +817,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     radial-gradient(420px 220px at 90% -5%, rgba(160, 122, 220, 0.26), transparent 70%),
     linear-gradient(160deg, rgba(49, 40, 100, 0.92), rgba(19, 18, 49, 0.95));
   box-shadow: 0 22px 54px rgba(2, 3, 14, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: grab;
   transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
   min-height: 315px;
   display: flex;
   flex-direction: column;
-  will-change: transform;
 }
-.swipe-card.dragging { cursor: grabbing; transition: none !important; }
 .swipe-card.choice-interested { border-color: rgba(245, 206, 134, 0.38); }
 .swipe-card.choice-curious { border-color: rgba(188, 179, 240, 0.36); }
 .swipe-card.choice-refuse { border-color: rgba(243, 163, 181, 0.3); }
-.swipe-out-interested { animation: swipe-out-right 0.25s ease-in forwards; }
-.swipe-out-not_now { animation: swipe-out-left 0.25s ease-in forwards; }
-.swipe-out-curious { animation: swipe-out-up 0.25s ease-in forwards; }
-.swipe-out-refuse { animation: swipe-out-down 0.25s ease-in forwards; }
-@keyframes swipe-out-right { to { opacity: 0; transform: translate(130%, 0) rotate(12deg); } }
-@keyframes swipe-out-left { to { opacity: 0; transform: translate(-130%, 0) rotate(-12deg); } }
-@keyframes swipe-out-up { to { opacity: 0; transform: translate(0, -85vh) scale(0.92); } }
-@keyframes swipe-out-down { to { opacity: 0; transform: translate(0, 85vh) scale(0.92); } }
 .swipe-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; }
 .swipe-index { font-size: 11.5px; letter-spacing: 0.05em; color: var(--faint); }
 .swipe-title { margin: 0 0 10px; font-family: var(--font-serif); font-size: clamp(23px, 4.8vw, 30px); font-weight: 600; line-height: 1.4; letter-spacing: 0.03em; color: #fff7e8; }
@@ -986,7 +918,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
   .choice-btn { padding: 9px 10px; gap: 8px; }
   .choice-icon { width: 30px; height: 30px; border-radius: 10px; }
   .swipe-card { margin: 0 26px; padding: 18px 17px 16px; min-height: 300px; }
-  .dir-left { left: 0; } .dir-right { right: 0; }
   .desktop-br { display: none; }
 }
 @media (max-width: 759px) {

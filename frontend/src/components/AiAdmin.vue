@@ -3,15 +3,25 @@ import { onMounted, reactive, ref, watch } from "vue";
 import { del, errorMessage, get, post, put } from "../api";
 import { toast } from "../store";
 
-const props = defineProps<{ config: { mode: string; configured: boolean; model: string; base_url: string; timeout: number; max_tokens: number; has_key: boolean } }>();
+const props = defineProps<{ config: { mode: string; configured: boolean; model: string; base_url: string; timeout: number; context_window: number; stats: Record<string,number>; max_tokens: number; has_key: boolean } }>();
 const emit = defineEmits(["saved"]);
 const busy = ref(false);
+const limits = ref<Record<string,{window:number;output:number}>>({});
+function selectModel(event: Event) {
+  form.ai_model = (event.target as HTMLSelectElement).value;
+  const info = limits.value[form.ai_model];
+  if (info) {
+    form.ai_context_window = info.window;
+    form.ai_max_tokens = info.output;
+    toast("已根据接口信息填入模型预算，请核对后保存", "info");
+  }
+}
 const models = ref<string[]>([]);
 const fetching = ref(false);
-const form = reactive({ reuse_key: false, mode: "", ai_base_url: "", ai_model: "", ai_api_key: "", ai_timeout: props.config.timeout, ai_max_tokens: 0 });
+const form = reactive({ reuse_key: false, mode: "", ai_base_url: "", ai_model: "", ai_api_key: "", ai_timeout: props.config.timeout, ai_context_window: 128000, ai_max_tokens: 0 });
 watch(() => props.config, c => {
   Object.assign(form, { reuse_key: c.mode === "admin" && c.has_key, mode: c.mode, ai_base_url: c.base_url, ai_model: c.model, ai_api_key: "",
-    ai_timeout: c.timeout, ai_max_tokens: c.max_tokens });
+    ai_timeout: c.timeout, ai_context_window: c.context_window, ai_max_tokens: c.max_tokens });
 }, { immediate: true });
 
 watch(() => [form.mode, form.ai_base_url, form.ai_api_key, form.reuse_key], () => {
@@ -24,6 +34,7 @@ async function fetchModels() {
   try {
     const { mode, ai_base_url, ai_api_key, ai_timeout, reuse_key } = form;
     const data = await post("/api/admin/ai-config/models", { mode, ai_base_url, ai_api_key, ai_timeout, reuse_key });
+    limits.value = data.limits || {};
     models.value = data.models;
     if (!models.value.length) toast("接口没有返回可用模型，可手动填写模型 ID", "info");
   } catch (e) {
@@ -107,6 +118,12 @@ async function saveQuota(user?: Quota, reset = false) {
 <template>
   <form class="card ai-config" @submit.prevent="submit()">
     <div class="section-head"><h2>AI 服务</h2><span class="tag">{{ config.configured ? config.model : config.mode === "off" ? "已停用" : "未配置" }}</span></div>
+    <div v-if="config.stats?.requests" class="card-soft small muted">
+      <strong>本进程启动以来 · {{ config.stats.requests }} 次调用</strong>
+      <p>成功率 {{ Math.round(100*(config.stats.success || 0)/config.stats.requests) }}% · 平均 {{ Math.round(config.stats.duration_ms/config.stats.requests) }} ms · 截断 {{ config.stats.truncated || 0 }} 次 · 重试 {{ config.stats.retries || 0 }} 次</p>
+      <p v-if="config.stats.measured">上游已报告 {{ config.stats.measured }} 次 · 输入 {{ config.stats.input_tokens }} / 输出 {{ config.stats.output_tokens }} Token · 平均窗口使用 {{ (100*config.stats.utilization/config.stats.measured).toFixed(1) }}%</p>
+      <p v-if="config.stats.batches">完整生成 {{ config.stats.complete_batches || 0 }} / {{ config.stats.batches }} 批</p>
+    </div>
     <label>配置来源
       <select v-model="form.mode" :disabled="fetching || busy" @change="form.ai_api_key = ''; form.reuse_key = false">
         <option value="env">服务器环境变量</option>
@@ -128,14 +145,19 @@ async function saveQuota(user?: Quota, reset = false) {
         <span class="small muted" role="status">{{ models.length ? "已获取 " + models.length + " 个模型" : "也可手动填写模型 ID" }}</span>
       </div>
       <label v-if="models.length">可用模型
-        <select :value="models.includes(form.ai_model) ? form.ai_model : ''" @change="form.ai_model = ($event.target as HTMLSelectElement).value">
+        <select :value="models.includes(form.ai_model) ? form.ai_model : ''" @change="selectModel">
           <option disabled value="">选择模型以填入下方 ID</option>
           <option v-for="id in models" :key="id" :value="id">{{ id }}</option>
         </select>
       </label>
       <label>模型 ID<input v-model.trim="form.ai_model" maxlength="200" required /></label>
       <label>超时（秒）<input v-model.number="form.ai_timeout" type="number" min="0.1" max="600" step="0.1" required /></label>
-      <label>最大输出 Token（0 使用默认值，之间助手默认 4096）<input v-model.number="form.ai_max_tokens" type="number" min="0" required /></label>
+      <label>上下文窗口（Token，预留 10% 余量）
+        <input v-model.number="form.ai_context_window" type="number" list="windows" min="1024" max="10000000" required />
+        <datalist id="windows"><option v-for="n in [32000,64000,128000,200000,256000,512000,1000000]" :value="n" :key="n" /></datalist>
+      </label>
+      <p class="small muted">选择模型时如接口提供窗口信息会自动填入。请核对实际模型和网关限制，尤其是手动切换模型后。</p>
+      <label>最大输出 Token（0 按任务分配，最高 32768）<input v-model.number="form.ai_max_tokens" type="number" min="0" required /></label>
     </template>
     <p v-else class="small muted">{{ form.mode === "off" ? "停用后不会自动回退到环境变量。" : "沿用服务器设置。切换到此模式会清除后台配置。" }}</p>
     <div class="row wrap">

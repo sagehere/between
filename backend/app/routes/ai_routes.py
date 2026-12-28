@@ -20,6 +20,7 @@ class ConsentBody(BaseModel):
 
 class ChatBody(BaseModel):
     message: str
+    prior_questions: list[str] = Field(default_factory=list, max_length=6)
 
 
 class NoteBody(BaseModel):
@@ -91,7 +92,7 @@ def ai_chat(
     if not message:
         raise HTTPException(status_code=422, detail="请输入想聊的内容")
     try:
-        return ai.feature_chat(db, cipher, settings, user, message)
+        return ai.feature_chat(db, cipher, settings, user, message, body.prior_questions)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except ai.AIUnavailable as exc:

@@ -85,7 +85,7 @@ def test_ai_admin_config():
     assert calls[-1]["body"]["max_tokens"] == 8192
     assert calls[-1]["headers"]["authorization"] == "Bearer hidden-token"
     assert b.get("/api/ai/status").json()["model"] == "new"
-    assert b.get("/api/ai/status").json()["timeout_seconds"] == 120
+    assert b.get("/api/ai/status").json()["timeout_seconds"] == 180
     assert a.put(url, json=dict(config, ai_api_key="", ai_base_url="https://other.test")).is_success
     assert _chat(b).is_success and "authorization" not in calls[-1]["headers"]
     assert a.put(url, json={"mode": "off"}).is_success
@@ -305,7 +305,7 @@ def test_ai_unavailable_and_timeout_never_break_core_features(env, couple):
 def test_assistant_reasoning_and_json_mode_fallback():
     def handler(request):
         body = json.loads(request.content)
-        assert body["max_tokens"] == 4096
+        assert body["max_tokens"] in (8192, 16384)
         if "response_format" in body:
             assert body["response_format"] == {"type": "json_object"}
             return httpx.Response(400, json={"error": "unsupported response_format"})
@@ -677,3 +677,90 @@ def test_default_limit_and_individual_override():
     assert _chat(b).status_code == 429
     assert a.put(default, json={"daily_limit": 3}).is_success
     assert b.get("/api/ai/status").json()["quota"]["remaining"] == 2
+
+
+def test_candidate_task_budgets_and_counts():
+    import re
+
+    def handler(request):
+        body = json.loads(request.content)
+        prompt = body["messages"][-1]["content"]
+        n, kind = re.search(r"请生成 (\d+) 条原创的中文「(\w+)」", prompt).groups()
+        assert body["max_tokens"] == int(n) * dict(lesson=6000, creative=3200, topic=1500, template=3200)[kind]
+        items = []
+        for i in range(int(n)):
+            title = f"测试-{kind}-{n}-{i}"
+            items.append(dict(title=title, name=title, category="测试", content="课程正文",
+                              description="描述", topic_ids=["t001"], intro="简介",
+                              items=[dict(type="text", key="test", label="测试")]))
+        return ai_text_response(json.dumps(items))
+
+    env, calls = make_ai_env(handler)
+    client = setup_couple(env)["a"]
+    for kind in ("lesson", "creative", "topic", "template"):
+        for count in (1, 3, 5):
+            r = client.post("/api/admin/candidates/generate", json=dict(kind=kind, count=count))
+            assert r.is_success, r.text
+            assert len(r.json()["ids"]) == count
+    assert len(calls) == 12
+
+
+def test_candidate_recovery_and_partial_progress():
+    def lessons(*names):
+        return ai_text_response(json.dumps([
+            dict(title=t, category="信任与沟通", content="测试正文") for t in names]))
+
+    replies = iter([
+        httpx.Response(200, json={"choices": [{"finish_reason": "length"}]}),
+        lessons("A", "B"), lessons("A", "C"), lessons("D"), lessons("E"),
+        lessons("F", "G"), httpx.Response(401),
+    ])
+    env, calls = make_ai_env(lambda request: next(replies), ai_max_tokens=24000)
+    pair = setup_couple(env)
+    client = pair["a"]
+    url = "/api/admin/candidates/generate"
+    batch = "a" * 32
+    r = client.post(url, json=dict(kind="lesson", count=5, batch=batch))
+    assert r.is_success, r.text
+    assert [i["payload"]["title"] for i in r.json()["items"]] == list("ABCDE")
+    assert all(c["body"]["max_tokens"] <= 24000 for c in calls)
+    progress = "/api/admin/candidates/progress/" + batch
+    assert client.get(progress).json()["completed"] == 5
+    assert pair["b"].get(progress).status_code == 403
+    r = client.post(url, json=dict(kind="lesson", count=5))
+    assert [i["payload"]["title"] for i in r.json()["items"]] == ["F", "G"]
+    assert len(calls) == 7
+
+
+def test_chat_context_reduction_and_rate_limit():
+    replies = iter([
+        httpx.Response(429, headers={"Retry-After": "0"}),
+        httpx.Response(400, json={"error": {"message": "maximum context length"}}),
+        ai_text_response("成功"),
+    ])
+    env, calls = make_ai_env(lambda request: next(replies), ai_context_window=32000)
+    client = setup_couple(env)["a"]
+    r = client.post("/api/ai/chat", json=dict(message="当前问题", prior_questions=["之前问题"]))
+    assert r.is_success, r.text
+    assert "之前问题" in _messages_text(calls[0])
+    assert "之前问题" not in _messages_text(calls[-1])
+    assert "当前问题" in _messages_text(calls[-1])
+    assert "知情同意" in _messages_text(calls[-1])
+
+
+def test_long_chat_and_gateway_output_limit():
+    def handler(request):
+        body = json.loads(request.content)
+        if body["max_tokens"] > 4096:
+            return httpx.Response(400, json={"error": "max_tokens must be less than 4097"})
+        return ai_text_response("成功")
+
+    env, calls = make_ai_env(handler)
+    client = setup_couple(env)["a"]
+    message = "问题" * 3000
+    r = client.post("/api/ai/chat", json={"message": message})
+    assert r.is_success, r.text
+    assert [call["body"]["max_tokens"] for call in calls] == [16384, 4096]
+    assert calls[-1]["body"]["messages"][-1]["content"] == message
+    r = client.post("/api/ai/chat", json={"message": "长" * 45000})
+    assert r.status_code == 422 and len(calls) == 2

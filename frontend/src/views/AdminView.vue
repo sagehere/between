@@ -302,6 +302,7 @@ const candidatesLoading = ref(false);
 const candidatesError = ref("");
 const candidatesStatus = ref("pending");
 const generateForm = reactive({ kind: "lesson", instructions: "", count: 2 });
+const completed = ref(0);
 const generating = ref(false);
 const generateError = ref("");
 const candidateOpen = ref(false);
@@ -326,19 +327,41 @@ async function loadCandidates() {
 async function generateCandidates() {
   if (generating.value) return;
   generateError.value = "";
+  const count = Number(generateForm.count);
+  if (!Number.isInteger(count) || count < 1 || count > 5) {
+    generateError.value = "请输入 1 到 5 之间的整数";
+    return;
+  }
   generating.value = true;
+  completed.value = 0;
+  const batch = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+  let active = true;
+  async function poll() {
+    try {
+      const progress = await get("/api/admin/candidates/progress/" + batch);
+      if (active) completed.value = progress.completed;
+    } catch { /* Generation continues when progress is unavailable. */ }
+    if (active) timer = window.setTimeout(poll, 2500);
+  }
+  let timer = window.setTimeout(poll, 2500);
   try {
     const data = await post("/api/admin/candidates/generate", {
       kind: generateForm.kind,
       instructions: generateForm.instructions,
-      count: Number(generateForm.count),
+      count, batch,
     });
-    toast(`已生成 ${data.items?.length || 0} 条候选稿，等待人工审核。`, "success");
+    completed.value = data.items.length;
+    if (completed.value < count) {
+      generateForm.count = count - completed.value;
+      generateError.value = `已保存 ${completed.value} 条，剩余 ${generateForm.count} 条。已调整数量，可重新生成剩余条目。`;
+    } else toast(`已生成 ${count} 条候选稿，等待人工审核。`, "success");
     candidatesStatus.value = "pending";
     await Promise.all([loadCandidates(), loadOverview()]);
   } catch (e: any) {
     generateError.value = errorMessage(e);
   } finally {
+    active = false;
+    window.clearTimeout(timer);
     generating.value = false;
   }
 }
@@ -641,7 +664,7 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
             <div class="form-grid two">
               <label class="field">
                 <span class="label">候选类型</span>
-                <select v-model="generateForm.kind">
+                <select :disabled="generating" v-model="generateForm.kind">
                   <option value="lesson">入门课程</option>
                   <option value="creative">创意卡片</option>
                   <option value="topic">偏好主题</option>
@@ -650,15 +673,16 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
               </label>
               <label class="field">
                 <span class="label">生成数量 <small>1–5</small></span>
-                <input v-model.number="generateForm.count" type="number" min="1" max="5" />
+                <input :disabled="generating" v-model.number="generateForm.count" type="number" min="1" max="5" />
               </label>
             </div>
             <label class="field">
               <span class="label">主题与要求 <small>可选</small></span>
-              <textarea v-model="generateForm.instructions" rows="2" maxlength="1000" placeholder="例如：写 2 节关于「第一次谈偏好时如何开口」的入门课程，语气温和、非露骨，强调知情同意。"></textarea>
+              <textarea :disabled="generating" v-model="generateForm.instructions" rows="2" maxlength="1000" placeholder="例如：写 2 节关于「第一次谈偏好时如何开口」的入门课程，语气温和、非露骨，强调知情同意。"></textarea>
             </label>
           </div>
           <p v-if="generateError" class="error-text mt-8"><Icon name="alert" :size="14" /> {{ generateError }}</p>
+          <p v-if="generating" role="status">已保存 {{ completed }} / {{ generateForm.count }} 条 <progress :value="completed" :max="generateForm.count" /></p>
           <button type="button" class="btn btn-primary btn-sm mt-12" :disabled="generating || !overview.ai.configured" @click="generateCandidates">
             <span v-if="generating" class="spinner"></span><Icon v-else name="sparkle" :size="15" /> {{ generating ? "AI 正在起草候选稿…" : "生成候选稿" }}
           </button>

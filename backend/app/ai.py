@@ -3,12 +3,17 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
+import uuid
+from collections import Counter
+from threading import Lock
 from typing import Any
 
 import httpx
 
 from . import ai_quota
 from .config import Settings
+from .content_admin import ContentError, normalize_content, validate_references
 from .crypto import Cipher
 from .library import get_visible_topic
 from .matching import compute_matches
@@ -145,7 +150,7 @@ def consent_overview(db: sqlite3.Connection, user: sqlite3.Row) -> dict:
     }
 
 
-def _public_knowledge(db: sqlite3.Connection) -> str:
+def _public_knowledge(db: sqlite3.Connection, query: str = "") -> str:
     categories = [
         r["category"]
         for r in db.execute(
@@ -158,6 +163,11 @@ def _public_knowledge(db: sqlite3.Connection) -> str:
             "SELECT title FROM lessons WHERE is_published = 1 ORDER BY sort_order"
         ).fetchall()
     ]
+    if len(lesson_titles) > 80:
+        # Keep relevant public titles first, with stable catalog order for ties.
+        terms = {query[i:i+2] for i in range(len(query)-1)}
+        lesson_titles.sort(key=lambda t: -sum(t[i:i+2] in terms for i in range(len(t)-1)))
+        lesson_titles = lesson_titles[:80]
     creative_categories = [
         r["category"]
         for r in db.execute(
@@ -413,6 +423,38 @@ def _upstream_detail(response: httpx.Response, limit: int = 500) -> str:
     return " ".join(text.split())[:limit]
 
 
+_stats = Counter()
+_stats_lock = Lock()
+
+
+def record(**values):
+    with _stats_lock:
+        _stats.update(values)
+
+
+def stats_snapshot():
+    with _stats_lock:
+        return dict(_stats)
+
+
+class AIContextError(AIBadResponse):
+    pass
+
+
+class AIOutputLimit(AIContextError):
+    pass
+
+
+class AIBlocked(AIBadResponse):
+    pass
+
+
+def output_budget(settings, messages, requested):
+    # Conservative UTF-8 byte bound for byte-based tokenizers plus chat framing.
+    size = sum(len(m["content"].encode()) + 16 for m in messages) + 32
+    return min(requested, settings.ai_max_tokens or 32768, int(settings.ai_context_window * .9) - size)
+
+
 def chat_completion(
     settings: Settings,
     messages: list[dict[str, str]],
@@ -423,10 +465,39 @@ def chat_completion(
 ) -> str:
     if not settings.ai_configured:
         raise AIUnavailable("AI 接口尚未配置。核心功能不受影响，你仍然可以浏览课程、匹配、计划和记录。")
-    if max_tokens is None:
-        max_tokens = settings.ai_max_tokens if settings.ai_max_tokens > 0 else 4096
-    elif settings.ai_max_tokens > 0:
-        max_tokens = min(max_tokens, settings.ai_max_tokens)
+    started = time.monotonic()
+    record(requests=1)
+    try:
+        for attempt in range(2):
+            budget = output_budget(settings, messages, max_tokens or 16384)
+            try:
+                if budget < min(512, max_tokens or 16384, settings.ai_max_tokens or 16384):
+                    raise AIContextError("输入超过模型上下文预算，请缩短输入或检查上下文设置。")
+                result = _request(settings, messages, temperature, budget, json_object)
+                record(success=1)
+                return result
+            except AIOutputLimit:
+                # Some compatible gateways enforce smaller per-response caps.
+                if attempt or budget <= 1024:
+                    raise
+                max_tokens = min(4096, budget // 2)
+                record(retries=1)
+            except AIContextError:
+                # Remove optional material only. Keep instructions and authorization boundaries intact.
+                reduced = [dict(m) for m in messages if m.get("role") != "user" or m is messages[-1]]
+                for m in reduced:
+                    if m["role"] == "system":
+                        m["content"] = re.sub(r"(?m)^课程标题：[^\n]*", "", m["content"], count=1)
+                if attempt or (reduced == messages and budget <= 1024):
+                    raise
+                max_tokens = max(1, budget // 2)
+                messages = reduced
+                record(retries=1)
+    finally:
+        record(duration_ms=int(1000 * (time.monotonic() - started)))
+
+
+def _request(settings, messages, temperature, max_tokens, json_object):
     base = settings.ai_base_url.rstrip("/")
     url = base if base.endswith("/chat/completions") else base + "/chat/completions"
     headers = {"Content-Type": "application/json"}
@@ -442,10 +513,32 @@ def chat_completion(
         body["response_format"] = {"type": "json_object"}
     try:
         with httpx.Client(timeout=settings.ai_timeout, transport=settings.ai_transport) as client:
+            rate_retries = 0
             while True:
                 response = client.post(url, headers=headers, json=body)
                 detail = _upstream_detail(response) if response.status_code >= 400 else ""
                 error = detail.lower()
+                if response.status_code == 429 and rate_retries < 2:
+                    wait = response.headers.get("Retry-After", str(2 ** rate_retries))
+                    if wait.isdecimal() and len(wait) <= 2 and int(wait) <= 10:
+                        time.sleep(int(wait))
+                        rate_retries += 1
+                        record(retries=1)
+                        continue
+                if response.status_code in (401, 403):
+                    raise AIUnavailable("AI 服务拒绝访问，请管理员核对密钥及模型权限。")
+                if response.status_code == 429:
+                    raise AIUnavailable("AI 服务限流，请稍后再试或检查上游配额。")
+                if response.status_code == 400 and any(k in error for k in ("content_filter", "content_policy")):
+                    raise AIBlocked("AI 服务拒绝生成，请调整要求。")
+                if response.status_code in (400, 422) and any(
+                    name in error for name in ("max_tokens", "max_completion_tokens")
+                ) and any(key in error for key in ("too large", "at most", "must be less", "exceeds", "maximum allowed")):
+                    raise AIOutputLimit("最大输出超过模型限制，请调低最大输出 Token。")
+                if response.status_code in (400, 413, 422) and any(
+                    key in error for key in ("context_length", "context length", "context window", "too many tokens", "上下文")
+                ):
+                    raise AIContextError("上游模型上下文不足，请核对上下文窗口和最大输出设置。")
                 if response.status_code not in (400, 422):
                     break
                 if "response_format" in body and ("response_format" in error or "json_object" in error):
@@ -474,13 +567,20 @@ def chat_completion(
     except ValueError as exc:
         raise AIBadResponse("AI 服务返回了无法解析的内容，请稍后再试。") from exc
     try:
+        usage = data.get("usage") if isinstance(data, dict) else None
+        if isinstance(usage, dict):
+            prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
+            if type(prompt) is int and type(completion) is int:
+                record(measured=1, input_tokens=prompt, output_tokens=completion,
+                       utilization=(prompt + completion) / settings.ai_context_window)
         choice = data["choices"][0]
         if not isinstance(choice, dict):
             raise ValueError("invalid choice")
         if choice.get("finish_reason") == "length":
+            record(truncated=1)
             raise AIBadResponse(f"AI 输出达到 {max_tokens} Token 上限，回答不完整。请缩短要求、调高输出上限或换用非推理模型。")
         if choice.get("finish_reason") == "content_filter":
-            raise AIBadResponse("AI 服务过滤了这次回答，请调整提问内容。")
+            raise AIBlocked("AI 服务过滤了这次回答，请调整提问内容。")
         message = choice["message"]
         if not isinstance(message, dict):
             raise ValueError("invalid message")
@@ -538,7 +638,7 @@ def log_ai_usage(
                 json.dumps(used, ensure_ascii=False),
                 sent_chars,
                 status,
-                detail[:300],
+                "AI 调用失败" if detail else "",
                 now_iso(),
             ),
         )
@@ -548,17 +648,29 @@ def log_ai_usage(
 
 
 def feature_chat(
-    db: sqlite3.Connection, cipher: Cipher, settings: Settings, user: sqlite3.Row, message: str
+    db: sqlite3.Connection, cipher: Cipher, settings: Settings, user: sqlite3.Row,
+    message: str, prior_questions: list[str] | None = None,
 ) -> dict:
-    if len(message) > 4000:
-        raise ValueError("提问过长，请控制在 4000 字以内。")
+    if len(message) > 1000000:
+        raise ValueError("提问过长，请分段发送。")
     context, used = build_authorized_context(db, cipher, user)
     system = (
         "你正在与当前用户进行一对一对话。只基于<授权摘要>和公共知识库回答。"
         "如果用户的问题需要未被授权的信息，请说明你无法看到，并建议在「我的 → AI 授权」中调整或直接询问伴侣。\n"
-        + _public_knowledge(db)
+        + _public_knowledge(db, message)
     )
     messages = _messages_for(system, context, message)
+    if output_budget(settings, messages, 16384) < min(512, settings.ai_max_tokens or 512):
+        messages[0]["content"] = re.sub(r"(?m)^课程标题：[^\n]*", "", messages[0]["content"], count=1)
+        if output_budget(settings, messages, 16384) < min(512, settings.ai_max_tokens or 512):
+            raise ValueError("当前问题和授权摘要超过上下文预算，请分段提问或调大模型窗口。")
+    for question in reversed(prior_questions or []):
+        if len(question) > 4000:
+            question = question[:2000] + "…（中段已省略）…" + question[-2000:]
+        turn = {"role": "user", "content": question}
+        if output_budget(settings, [*messages, turn], 16384) < min(16384, settings.ai_max_tokens or 16384):
+            break
+        messages.insert(1, turn)
     if settings.ai_configured:
         ai_quota.reserve(db, user["id"], settings.timezone)
     sent_chars = sum(len(m["content"]) for m in messages)
@@ -586,7 +698,7 @@ def feature_recommend(
         ai_quota.reserve(db, user["id"], settings.timezone)
     sent_chars = sum(len(m["content"]) for m in messages)
     try:
-        text = chat_completion(settings, messages, temperature=0.6)
+        text = chat_completion(settings, messages, temperature=0.6, max_tokens=8192)
     except AIUnavailable as exc:
         log_ai_usage(db, user, "recommend", used, sent_chars, "error", exc.message)
         raise
@@ -721,7 +833,8 @@ def feature_plan_draft(
 
 
 def admin_generate_candidates(
-    db: sqlite3.Connection, settings: Settings, admin: sqlite3.Row, kind: str, instructions: str, count: int
+    db: sqlite3.Connection, settings: Settings, admin: sqlite3.Row, kind: str,
+    instructions: str, count: int, batch: str | None = None,
 ) -> list[int]:
     """Generate candidate drafts only. Nothing becomes official until an admin approves it."""
     count = max(1, min(count, 5))
@@ -731,7 +844,7 @@ def admin_generate_candidates(
     if kind == "lesson":
         rows = db.execute("SELECT title FROM lessons WHERE is_published = 1").fetchall()
         titles = [r["title"] for r in rows]
-        topic_rows = db.execute("SELECT id, title, category FROM topics WHERE is_published = 1").fetchall()
+        topic_rows = db.execute("SELECT id, title, category FROM topics WHERE is_published = 1 AND space_id IS NULL").fetchall()
         extra = "主题可选主题：" + "；".join(f"{r['id']}={r['title']}" for r in topic_rows)
         schema = (
             '{"title":"课程标题","category":"入门认知|信任与沟通|角色探索|心理与情绪|氛围与仪式感|用品知识|安全教育|结束关怀",'
@@ -763,51 +876,87 @@ def admin_generate_candidates(
             '{"name":"模板名称","description":"适用场景描述","items":[{"key":"comfort","label":"舒适度","type":"scale","min":1,"max":5,"hint":""},'
             '{"key":"favorite","label":"最想记住的一刻","type":"text","hint":"可选"}]}'
         )
-    prompt = (
-        f"请生成 {count} 条原创的中文「{kind}」候选稿，以 JSON 数组返回，不要包含 Markdown 代码块。"
-        f"每条符合这个结构：{schema}\n{extra}\n"
-        f"避免与已有标题重复：{'；'.join(titles)}\n"
-        "内容面向自愿的成年夫妻，温和、非露骨、强调知情同意与低风险；涉及安全与健康时只给保守的一般原则，不编造医学数据或参考链接（sources 留空，等待人工核验）。"
-        "管理者补充要求：" + (instructions[:1000] if instructions.strip() else "无")
-    )
-    raw = chat_completion(
-        settings,
-        [
+    batch = batch or uuid.uuid4().hex
+    key = "name" if kind == "template" else "title"
+    unit = {"lesson": 6000, "creative": 3200, "topic": 1500, "template": 3200}[kind]
+    seen = {title.strip().casefold() for title in titles}
+    for row in db.execute("SELECT payload FROM content_candidates WHERE kind=? AND status='pending'", (kind,)):
+        pending = jloads(row["payload"], {})
+        if isinstance(pending, dict):
+            seen.add(str(pending.get(key, "")).strip().casefold())
+    ids = []
+    size = min(count, max(1, (settings.ai_max_tokens or 32768) // unit))
+    hint_limit = min(12000, settings.ai_context_window // 20)
+    retries = 0
+    record(batches=1)
+    while len(ids) < count:
+        size = min(size, count - len(ids))
+        hints = "；".join(reversed(titles[-100:]))[:hint_limit]
+        prompt = (
+            f"请生成 {size} 条原创的中文「{kind}」候选稿，以 JSON 数组返回，不要包含 Markdown 代码块。"
+            f"每条符合这个结构：{schema}\n{extra[:hint_limit]}\n"
+            f"避免与已有标题重复：{hints}\n"
+            "内容面向自愿的成年夫妻，温和、非露骨、强调知情同意与低风险；涉及安全与健康时只给保守的一般原则，不编造医学数据或参考链接（sources 留空，等待人工核验）。"
+            "管理者补充要求：" + (instructions[:1000] if instructions.strip() else "无")
+        )
+        messages = [
             {"role": "system", "content": "你是内容编辑助手。只输出严格合法的 JSON 数组。不要捏造文献链接。"},
             {"role": "user", "content": prompt},
-        ],
-        temperature=0.7,
-        max_tokens=2400,
-    )
-    data = extract_json(raw)
-    if isinstance(data, dict):
-        # Some services wrap arrays in an object.
-        for value in data.values():
-            if isinstance(value, list):
-                data = value
-                break
-    if not isinstance(data, list):
-        raise AIBadResponse("AI 返回的候选稿不是列表，请重试。")
-    batch = "batch_" + now_iso().replace(":", "").replace("-", "")[:15]
-    ids: list[int] = []
-    for item in data[:count]:
-        if not isinstance(item, dict):
+        ]
+        capacity = output_budget(settings, messages, unit * size)
+        if size > 1 and capacity < unit * size:
+            size = max(1, capacity // unit)
             continue
-        if kind == "lesson":
-            item.setdefault("ai_assisted", True)
-            item["safety_reviewed"] = False
-            item["reviewed_by"] = None
-            item["reviewed_at"] = None
-            # Never trust AI-supplied citations; verification is manual.
-            item["sources"] = []
-        elif kind == "creative":
-            item.setdefault("ai_assisted", True)
-        elif kind == "topic":
-            item.setdefault("ai_assisted", True)
-        cur = db.execute(
-            "INSERT INTO content_candidates(kind, payload, status, batch, created_by, created_at) VALUES (?,?,?,?,?,?)",
-            (kind, json.dumps(item, ensure_ascii=False), "pending", batch, admin["id"], now_iso()),
-        )
-        ids.append(int(cur.lastrowid))
-    db.commit()
+        before = len(ids)
+        try:
+            raw = chat_completion(settings, messages, temperature=0.7, max_tokens=unit * size)
+            data = extract_json(raw)
+            if isinstance(data, dict):
+                data = next((v for v in data.values() if isinstance(v, list)), None)
+            if not isinstance(data, list):
+                raise AIBadResponse("AI 返回的候选稿不是列表，请重试。")
+            for item in data:
+                if not isinstance(item, dict) or not isinstance(item.get(key), str):
+                    continue
+                title = item[key].strip()
+                if not title or title.casefold() in seen:
+                    continue
+                item["is_published"] = False
+                if kind != "template":
+                    item["ai_assisted"] = True
+                if kind == "lesson":
+                    # Never trust AI-supplied review status or sources.
+                    item.update(safety_reviewed=False, sources=[])
+                try:
+                    item = normalize_content(kind + "s", item)
+                    validate_references(db, kind + "s", item)
+                except (ContentError, OverflowError):
+                    continue
+                item.pop("is_published", None)  # Approval controls publication.
+                titles.append(title)
+                seen.add(title.casefold())
+                cur = db.execute(
+                    "INSERT INTO content_candidates(kind, payload, status, batch, created_by, created_at) VALUES (?,?,?,?,?,?)",
+                    (kind, json.dumps(item, ensure_ascii=False), "pending", batch, admin["id"], now_iso()),
+                )
+                ids.append(int(cur.lastrowid))
+                if len(ids) - before == size:
+                    break
+            db.commit()
+            if len(ids) - before < size:
+                raise AIBadResponse("部分候选稿重复或缺少必要字段，请调整要求后重试。")
+        except AIUnavailable as exc:
+            retryable = isinstance(exc, (AITimeout, AIBadResponse)) and not isinstance(exc, AIBlocked)
+            if not retryable or retries >= 2:
+                if ids:
+                    return ids
+                raise
+            retries += 1
+            record(retries=1)
+            size = max(1, size // 2)
+            if isinstance(exc, AIContextError):
+                hint_limit //= 4
+                if size == 1:
+                    unit = max(512, unit // 2)
+    record(complete_batches=1)
     return ids

@@ -64,7 +64,7 @@ def test_moments_and_writing(couple,monkeypatch):
     alice,bob = couple["alice"]["id"],couple["bob"]["id"]
     calls=[]
     def mock(settings, messages, *, max_tokens):
-        assert max_tokens == 900
+        assert max_tokens == 4096
         calls.append(messages[-1]["content"])
         return "标题\n文案"
     monkeypatch.setattr(ai,"chat_completion",mock)

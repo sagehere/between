@@ -17,6 +17,7 @@ interface AssistantMessage {
 const router = useRouter();
 const input = ref("");
 const messages = ref<AssistantMessage[]>([]);
+const includePrior = ref(false);
 const loading = ref(false);
 const consents = ref<any>(null);
 const status = ref<any>(null);
@@ -87,7 +88,9 @@ async function sendMessage() {
   scrollToBottom();
   loading.value = true;
   try {
-    const data = await post("/api/ai/chat", { message: text });
+    const prior_questions = includePrior.value
+      ? messages.value.slice(0,-1).filter(m => m.role === "user").slice(-6).map(m => m.text.length <= 4000 ? m.text : m.text.slice(0,1950) + "…（中段已省略）…" + m.text.slice(-1950)) : [];
+    const data = await post("/api/ai/chat", { message: text, prior_questions });
     pushAssistant(data.reply, { used: data.used_categories || [] });
   } catch (e: any) {
     pushAssistant(errorMessage(e), { error: true });
@@ -168,6 +171,7 @@ watch(
       scrollToBottom();
       nextTick(() => inputRef.value?.focus());
     } else {
+      includePrior.value = false;
       document.body.style.overflow = previousOverflow || "";
     }
   },
@@ -274,12 +278,16 @@ onBeforeUnmount(() => {
             <button type="button" class="chip" :disabled="loading" @click="runQuick('summary')">阶段总结</button>
           </div>
 
+          <div v-if="messages.length" class="row between small">
+            <label><input type="checkbox" v-model="includePrior" /> 附带最近 6 条提问（长文节选，不含回复）</label>
+            <button class="link" :disabled="loading" @click="messages = []; includePrior = false">清空对话</button>
+          </div>
           <form class="assistant-composer" @submit.prevent="sendMessage">
             <textarea
               ref="inputRef"
               v-model="input"
               rows="1"
-              maxlength="4000"
+              maxlength="1000000"
               placeholder="问点什么，或请它帮你们想一想下一步…"
               aria-label="向之间助手提问"
               @keydown.enter.exact.prevent="sendMessage"

@@ -24,24 +24,46 @@ const progressLabel = computed(() => {
   return "尚未开始";
 });
 
+const directory = computed(() => ({path: "/explore", query: {tab:"courses", category: route.query.category, focus:route.params.id as string}}));
+const catalog = ref<any[]>([]);
+const sequence = computed(() => {
+  const category = route.query.category;
+  const groups = new Map<string,any[]>();
+  for (const item of catalog.value) {
+    if (!groups.has(item.category)) groups.set(item.category, []);
+    groups.get(item.category)!.push(item);
+  }
+  return category && category === lesson.value?.category ? groups.get(String(category)) || [] : Array.from(groups.values()).flat();
+});
+const position = computed(() => sequence.value.findIndex(item => item.id === lesson.value?.id));
+let version = 0;
 async function load(id: string) {
+  const request = ++version;
+  window.scrollTo(0,0);
   loading.value = true;
   error.value = "";
   lesson.value = null;
   try {
-    lesson.value = await get(`/api/lessons/${encodeURIComponent(id)}`);
+    const result = await get(`/api/lessons/${encodeURIComponent(id)}`);
+    if (request !== version) return;
+    lesson.value = result;
+    get("/api/lessons").then(data => { if (request === version) catalog.value = data.items; })
+      .catch(() => toast("课程目录加载失败，请刷新重试", "error"));
   } catch (e: any) {
+    if (request !== version) return;
     error.value = errorMessage(e);
   } finally {
-    loading.value = false;
+    if (request === version) loading.value = false;
   }
 }
 
 async function setProgress(status: "started" | "completed") {
   if (!lesson.value || saving.value) return;
+  const original = lesson.value;
   saving.value = true;
   try {
     const data = await put(`/api/lessons/${encodeURIComponent(lesson.value.id)}/progress`, { status });
+    if (original !== lesson.value) return;
     lesson.value.progress = data.status;
     lesson.value.completed_at = data.completed_at;
     toast(
@@ -71,14 +93,14 @@ watch(
 
 <template>
   <div class="page lesson-page">
-    <RouterLink to="/explore?tab=courses" class="back-link"><Icon name="chevron-left" :size="16" /> 返回课程</RouterLink>
+    <RouterLink :to="directory" class="back-link"><Icon name="chevron-left" :size="16" /> 返回课程</RouterLink>
 
     <div v-if="loading" class="loading-line"><span class="spinner"></span> 正在翻开这一页…</div>
     <div v-else-if="error" class="empty-state">
       <div class="empty-icon"><Icon name="alert" :size="24" /></div>
       <h3>没有找到这节课程</h3>
       <p>{{ error }}</p>
-      <RouterLink to="/explore?tab=courses" class="btn btn-primary btn-sm">回到课程列表</RouterLink>
+      <RouterLink :to="directory" class="btn btn-primary btn-sm">回到课程列表</RouterLink>
     </div>
 
     <article v-else-if="lesson">
@@ -167,11 +189,24 @@ watch(
       <p class="small faint mt-12 lesson-foot-note">
         学完课程不会自动改变偏好选择。双方都把某个主题改为「感兴趣」后，网站才会推荐该主题的创意。
       </p>
+      <nav v-if="position >= 0" class="steps" aria-label="连续学习">
+        <template v-for="offset in [-1,1]" :key="offset">
+          <RouterLink v-if="sequence[position+offset]" class="card-soft" :to="{path:'/lessons/'+encodeURIComponent(sequence[position+offset].id), query:route.query}">
+            {{ offset < 0 ? '‹ 上节课' : '下节课 ›' }}
+            <small>{{ sequence[position+offset].title }}</small>
+          </RouterLink>
+          <button v-else disabled class="btn btn-ghost">{{ offset < 0 ? '上节课' : '下节课' }}</button>
+        </template>
+        <RouterLink class="link" :to="directory">课程目录 · 第 {{ position+1 }} / {{ sequence.length }} 节</RouterLink>
+      </nav>
     </article>
   </div>
 </template>
 
 <style scoped>
+.steps { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:24px 0; text-align:center }
+.steps small { display:block; margin-top:6px; color:var(--muted) }
+.steps .link { grid-column:span 2 }
 .lesson-head { margin-bottom: 18px; }
 .lesson-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .lesson-title {

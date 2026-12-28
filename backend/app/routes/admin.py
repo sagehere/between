@@ -41,7 +41,8 @@ class ImportBody(BaseModel):
 class CandidateGenerateBody(BaseModel):
     kind: str
     instructions: str = ""
-    count: int = 3
+    count: int = Field(3, ge=1, le=5)
+    batch: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
 
 
 class CandidateUpdateBody(BaseModel):
@@ -131,6 +132,7 @@ class AIConfig(BaseModel):
     ai_model: str = Field("", max_length=200)
     ai_api_key: str = Field("", max_length=1024, pattern=r"^[!-~]*$")
     ai_timeout: float = Field(Settings.ai_timeout, gt=0, le=600)
+    ai_context_window: int = Field(128000, ge=1024, le=10000000)
     ai_max_tokens: int = Field(0, ge=0)
     reuse_key: bool = False
 
@@ -170,7 +172,15 @@ def list_ai_models(body: AIConfig, admin=Depends(require_admin), db=Depends(get_
         raise HTTPException(502, "接口未返回兼容的模型列表，请手动填写模型 ID")
     models = {row["id"].strip() for row in rows if isinstance(row, dict)
               and isinstance(row.get("id"), str) and 0 < len(row["id"].strip()) <= 200}
-    return {"models": sorted(models)}
+    limits = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            continue
+        window = row.get("context_length") or row.get("context_window")
+        output = row.get("max_output_tokens") or row.get("max_completion_tokens")
+        if isinstance(window, int) and 1024 <= window <= 10000000:
+            limits[row["id"].strip()] = {"window": window, "output": output if type(output) is int and 0 < output <= window else 0}
+    return {"models": sorted(models), **({"limits": limits} if limits else {})}
 
 
 @router.put("/ai-config")
@@ -223,7 +233,8 @@ def admin_overview(
         "ai": {
             "configured": settings.ai_configured, "model": settings.ai_model,
             "mode": mode, "base_url": settings.ai_base_url if mode == "admin" else "",
-            "timeout": settings.ai_timeout,
+            "timeout": settings.ai_timeout, "context_window": settings.ai_context_window,
+            "stats": ai.stats_snapshot(),
             "max_tokens": settings.ai_max_tokens, "has_key": bool(settings.ai_api_key),
         },
         "scope_note": "内容管理与导出仅涉及教学与创意素材，不包含个人日记、问卷答案或复盘记录。",
@@ -371,6 +382,13 @@ def admin_list_candidates(
     return {"items": [_candidate_payload(row) for row in rows]}
 
 
+@router.get("/candidates/progress/{batch}")
+def candidate_progress(batch: str, admin=Depends(require_admin), db=Depends(get_db)):
+    row = db.execute("SELECT COUNT(*) FROM content_candidates WHERE created_by=? AND batch=?",
+                     (admin["id"], batch)).fetchone()
+    return {"completed": row[0]}
+
+
 @router.post("/candidates/generate")
 def admin_generate(
     body: CandidateGenerateBody,
@@ -383,7 +401,7 @@ def admin_generate(
     if not settings.ai_configured:
         raise HTTPException(status_code=503, detail="AI 接口尚未配置，无法生成候选稿。内置内容仍可正常使用。")
     try:
-        ids = ai.admin_generate_candidates(db, settings, admin, body.kind, body.instructions or "", body.count)
+        ids = ai.admin_generate_candidates(db, settings, admin, body.kind, body.instructions or "", body.count, body.batch)
     except ai.AITimeout as exc:
         raise HTTPException(status_code=504, detail=exc.message)
     except ai.AIBadResponse as exc:

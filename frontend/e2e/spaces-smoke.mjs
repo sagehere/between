@@ -78,6 +78,45 @@ try {
   const spaceId = Number(new URL(alice.url()).pathname.split("/")[2]);
   await alice.locator(".hero-title").waitFor();
   await shot(alice, "01-home.png");
+  await alice.setViewportSize({width:390, height:844});
+  await alice.goto(`${base}/s/${spaceId}/explore?tab=courses`);
+  await alice.locator(".chip-scroll.mt-12 button").nth(1).click();
+  const titles = await alice.locator(".lesson-card-title").allTextContents();
+  await alice.locator(".lesson-card").first().click();
+  await alice.locator(".steps button:disabled").waitFor();
+  await alice.locator(".steps a").filter({hasText:"下节课"}).click();
+  await alice.locator(".lesson-title").filter({hasText:titles[1]}).waitFor();
+  await alice.locator(".steps .link").click();
+  await alice.locator(".lesson-card").first().waitFor();
+  if (await alice.locator(".lesson-card").count() !== titles.length) throw Error("分类未保留");
+  await alice.getByRole("tab", {name:"偏好与创意"}).click();
+  const card = alice.locator(".swipe-card");
+  await card.waitFor();
+  const topic = await alice.locator(".swipe-title").innerText();
+  let writes = 0;
+  alice.on("request", req => {
+    if (req.method() === "PUT" && req.url().includes("/preferences/")) writes++;
+  });
+  await card.dispatchEvent("pointerdown", {clientX:100,clientY:100});
+  await card.dispatchEvent("pointermove", {clientX:240,clientY:100});
+  await card.dispatchEvent("pointerup");
+  await alice.keyboard.press("ArrowUp");
+  await alice.locator(".choice-btn.curious").click();
+  if (writes) throw Error("意外提交偏好");
+  await alice.locator(".save-pref").click();
+  await alice.locator(".swipe-title").filter({hasText:topic}).waitFor({state:"hidden"});
+  await alice.getByRole("button",{name:"全部偏好"}).click();
+  await alice.locator(".pref-list input").fill(topic);
+  await alice.locator(".pref-list button").filter({hasText:"可以了解"}).first().click();
+  await alice.locator(".choice-btn.not_now").click();
+  await alice.locator(".save-pref").click();
+  await alice.locator(".swipe-current").filter({hasText:"暂不考虑"}).waitFor();
+  if (writes !== 2) throw Error("偏好写入次数异常");
+  await alice.reload();
+  await alice.getByRole("button",{name:"全部偏好"}).click();
+  await alice.locator(".pref-list button").filter({hasText:topic}).filter({hasText:"暂不考虑"}).first().waitFor();
+  await alice.setViewportSize({width:1280, height:900});
+
 
   // Raise the cap and invite Bob through the account-creation path.
   await alice.goto(`${base}/s/${spaceId}/settings`, { waitUntil: "networkidle" });
@@ -113,12 +152,16 @@ try {
     await page.goto(`${base}/s/${spaceId}/explore?tab=preferences`, { waitUntil: "networkidle" });
     await page.locator(".swipe-card").waitFor();
     if (name === "alice") {
+      await page.getByRole("button", {name:"上一张"}).click();
+      await page.locator(".swipe-title").filter({hasText:topic}).waitFor();
       await page.getByLabel("空间笔记正文").fill("一起讨论第一张卡");
       await page.getByRole("button", { name: "发布笔记" }).click();
     }
     await page.getByText("一起讨论第一张卡", { exact: true }).waitFor();
     await page.getByText("相关创意", { exact: true }).waitFor();
     await page.locator(".choice-btn.interested").click();
+    await page.locator(".save-pref").click();
+    await page.locator(".save-pref:disabled").waitFor();
     await page.waitForTimeout(350);
     console.log(`${name} answered first preference`);
   }

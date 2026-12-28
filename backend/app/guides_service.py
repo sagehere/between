@@ -210,7 +210,7 @@ def generate(
     messages = ai._messages_for(system, context, prompt)
     sent_chars = sum(len(message["content"]) for message in messages)
     try:
-        raw = ai.chat_completion(settings, messages, temperature=0.35, max_tokens=2400)
+        raw = ai.chat_completion(settings, messages, temperature=0.35, max_tokens=16384)
     except ai.AIUnavailable as exc:
         ai.log_ai_usage(db, user, "play_guide", [], sent_chars, "error", exc.message)
         raise
