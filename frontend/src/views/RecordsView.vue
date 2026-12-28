@@ -28,7 +28,7 @@ const tab = ref<RecordTab>(normalize(route.query.tab));
 function setTab(next: RecordTab) {
   if (tab.value === next) return;
   tab.value = next;
-  router.replace({ path: "/records", query: { tab: next } });
+  router.replace({ name: "records", query: { tab: next } });
 }
 
 // ------------------------------ timeline ------------------------------
@@ -329,7 +329,7 @@ onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiar
         <div class="empty-icon"><Icon name="moon" :size="26" /></div>
         <h3>共同时间线还很安静</h3>
         <p>一起创建一份计划、完成一次探索，或者从日记里分享一句愿意说给对方听的话，这里就会留下第一枚回忆。</p>
-        <RouterLink to="/plans/new" class="btn btn-primary btn-sm">新建计划</RouterLink>
+        <RouterLink :to="{ name: 'plan-new' }" class="btn btn-primary btn-sm">新建计划</RouterLink>
       </div>
       <div v-else-if="timelineData" class="timeline">
         <div v-for="group in timelineGroups" :key="group.label" class="timeline-day">
@@ -346,7 +346,7 @@ onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiar
                 <template v-if="item.type === 'plan_event'">
                   <p class="timeline-label">{{ item.label }}</p>
                   <p v-if="item.detail" class="small muted mt-4">{{ item.detail }} · 第 {{ item.version }} 版</p>
-                  <RouterLink :to="`/plans/${item.plan_id}`" class="timeline-link">查看计划 <Icon name="arrow-right" :size="13" /></RouterLink>
+                  <RouterLink :to="{ name: 'plan-detail', params: { id: item.plan_id } }" class="timeline-link">查看计划 <Icon name="arrow-right" :size="13" /></RouterLink>
                 </template>
 
                 <template v-else-if="item.type === 'moment'">
@@ -369,7 +369,7 @@ onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiar
                       <blockquote v-else class="quote">{{ entry.value }}</blockquote>
                     </div>
                   </div>
-                  <RouterLink :to="{ path: `/plans/${item.plan_id}`, query: { focus: 'review' } }" class="timeline-link">查看复盘 <Icon name="arrow-right" :size="13" /></RouterLink>
+                  <RouterLink :to="{ name: 'plan-detail', params: { id: item.plan_id }, query: { focus: 'review' } }" class="timeline-link">查看复盘 <Icon name="arrow-right" :size="13" /></RouterLink>
                 </template>
 
                 <template v-else>
@@ -503,10 +503,10 @@ onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiar
         <div class="empty-icon"><Icon name="pen" :size="26" /></div>
         <h3>还没有已结束的计划可以复盘</h3>
         <p>一次探索结束后，你们可以在这里分别回看、填写并逐项选择分享。</p>
-        <RouterLink to="/plans" class="btn btn-primary btn-sm">查看计划</RouterLink>
+        <RouterLink :to="{ name: 'plans' }" class="btn btn-primary btn-sm">查看计划</RouterLink>
       </div>
       <div v-else class="review-plan-list">
-        <RouterLink v-for="plan in endedPlans" :key="plan.id" :to="{ path: `/plans/${plan.id}`, query: { focus: 'review' } }" class="review-plan-card card-soft">
+        <RouterLink v-for="plan in endedPlans" :key="plan.id" :to="{ name: 'plan-detail', params: { id: plan.id }, query: { focus: 'review' } }" class="review-plan-card card-soft">
           <div class="icon-box lilac"><Icon name="pen" :size="19" /></div>
           <div class="grow">
             <div class="row wrap">

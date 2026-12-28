@@ -291,7 +291,7 @@ def notification_path(row: sqlite3.Row) -> str:
     if row["resource_type"] == "record":
         suffix = f"&comment={row['comment_id']}" if row['comment_id'] else ""
         return f"/s/{space}/records?tab=timeline&snapshot={row['resource_id']}{suffix}"
-    return f"/s/{space}"
+    return f"/s/{space}/home"
 
 
 def shared_body(db, cipher, row):

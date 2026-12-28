@@ -78,7 +78,7 @@ function needsMe(plan: any): boolean {
       <div>
         <h1 class="page-title">探索计划</h1>
       </div>
-      <RouterLink v-if="canCreate" to="/plans/new" class="btn btn-primary">
+      <RouterLink v-if="canCreate" :to="{ name: 'plan-new' }" class="btn btn-primary">
         <Icon name="plus" :size="17" /> 新建计划
       </RouterLink>
     </div>
@@ -102,7 +102,7 @@ function needsMe(plan: any): boolean {
           <div class="empty-icon"><Icon name="calendar" :size="26" /></div>
           <h3>还没有写下第一份计划</h3>
           <p>可以先在探索页找到共同兴趣，也可以直接新建一份计划。选择参与者，商量分工、活动、边界；所有参与者确认同一版后才会显示「计划已商定」。</p>
-          <RouterLink v-if="canCreate" to="/plans/new" class="btn btn-primary btn-sm"><Icon name="plus" :size="16" /> 新建第一份计划</RouterLink>
+          <RouterLink v-if="canCreate" :to="{ name: 'plan-new' }" class="btn btn-primary btn-sm"><Icon name="plus" :size="16" /> 新建第一份计划</RouterLink>
         </div>
       </template>
 
@@ -110,7 +110,7 @@ function needsMe(plan: any): boolean {
         <section v-if="activePlans.length">
           <h2 class="section-title">进行中与待复盘 <small>{{ activePlans.length }} 份</small></h2>
           <div class="plan-list">
-            <RouterLink v-for="plan in activePlans" :key="plan.id" :to="`/plans/${plan.id}`" class="plan-card card" :class="[toneFor(plan), { 'needs-me': needsMe(plan) }]">
+            <RouterLink v-for="plan in activePlans" :key="plan.id" :to="{ name: 'plan-detail', params: { id: plan.id } }" class="plan-card card" :class="[toneFor(plan), { 'needs-me': needsMe(plan) }]">
               <div class="plan-card-head">
                 <div class="chip-row">
                   <span class="tag" :class="toneFor(plan) === 'tone-gold' ? 'tag-gold' : toneFor(plan) === 'tone-lilac' ? 'tag-lilac' : 'tag-muted'">{{ plan.state_label }}</span>
@@ -139,7 +139,7 @@ function needsMe(plan: any): boolean {
         <details v-if="historyPlans.length" class="card mt-16">
           <summary>历史计划与复盘 <small>{{ historyPlans.length }} 份</small></summary>
           <div class="plan-list">
-            <RouterLink v-for="plan in historyPlans" :key="plan.id" :to="`/plans/${plan.id}`" class="plan-card card history">
+            <RouterLink v-for="plan in historyPlans" :key="plan.id" :to="{ name: 'plan-detail', params: { id: plan.id } }" class="plan-card card history">
               <div class="plan-card-head">
                 <div class="chip-row">
                   <span class="tag" :class="plan.state === 'ended' ? 'tag-green' : 'tag-muted'">{{ plan.state_label }}</span>

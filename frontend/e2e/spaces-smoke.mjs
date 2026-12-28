@@ -78,6 +78,17 @@ try {
   const spaceId = Number(new URL(alice.url()).pathname.split("/")[2]);
   await alice.locator(".hero-title").waitFor();
   await shot(alice, "01-home.png");
+  const spaceRoot = `/s/${spaceId}`;
+  const quickLinks = await alice.locator(".quick a").evaluateAll(links => links.map(link => link.pathname));
+  if (quickLinks.length !== 3 || quickLinks.some(path => !path.startsWith(spaceRoot + "/"))) {
+    throw Error("首页快捷链接缺少当前空间");
+  }
+  await alice.goto(base + spaceRoot);
+  await alice.waitForURL(base + spaceRoot + "/home");
+  await alice.locator(".hero-title").waitFor();
+  await alice.goto(base + spaceRoot + "/missing-page");
+  await alice.waitForURL(base + "/account");
+  await alice.locator("#spaces").waitFor();
   await alice.setViewportSize({width:390, height:844});
   await alice.goto(`${base}/s/${spaceId}/explore?tab=courses`);
   await alice.locator(".chip-scroll.mt-12 button").nth(1).click();
@@ -93,6 +104,14 @@ try {
   const card = alice.locator(".swipe-card");
   await card.waitFor();
   const topic = await alice.locator(".swipe-title").innerText();
+  await card.locator(".guide-entry").click();
+  await alice.waitForURL(url => url.pathname === `/s/${spaceId}/guides` && url.searchParams.get("target_kind") === "topic");
+  await alice.locator(".guide-form .privacy-box pre").waitFor();
+  if (await alice.getByLabel("选择具体主题或玩法").locator("option:checked").innerText() !== topic) {
+    throw Error("玩法指导未选中原主题");
+  }
+  await alice.goBack();
+  await card.waitFor();
   let writes = 0;
   alice.on("request", req => {
     if (req.method() === "PUT" && req.url().includes("/preferences/")) writes++;
@@ -303,13 +322,14 @@ try {
   await checks.nth(1).check();
   await alice.getByRole("button", {name:"批量显示"}).click();
   const login = await browser.newPage({viewport:{width:390,height:844}});
-  await login.goto(base+"/welcome");
+  await login.goto(base+"/explore?tab=preferences#cards");
   await login.getByRole("button",{name:"进入空间"}).waitFor();
   if (await login.locator(".auth-tabs").count()) throw new Error("duplicate login tab");
   await login.getByPlaceholder("字母", {exact:false}).fill("alice");
   await login.locator('input[type=password]').fill("alicepass12345");
   await login.locator('input[type=password]').press("Enter");
-  await login.waitForURL(/\/s\/\d+\/home$/);
+  await login.waitForURL(/\/s\/\d+\/explore\?tab=preferences#cards$/);
+  await login.locator(".swipe-card").waitFor();
   await login.close();
   await bob.locator(".top-space select").selectOption("join");
   await bob.locator("#join input").first().waitFor();

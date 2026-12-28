@@ -10,6 +10,7 @@ const routes: RouteRecordRaw[] = [
   { path: "/privacy", name: "privacy", component: () => import("./views/PrivacyView.vue") },
   { path: "/account", name: "account", component: () => import("./views/AccountView.vue") },
   { path: "/admin", name: "admin", component: () => import("./views/AdminView.vue"), meta: { admin: true } },
+  { path: "/s/:spaceId", redirect: { name: "home" } },
   { path: "/s/:spaceId/home", name: "home", component: () => import("./views/HomeView.vue") },
   { path: "/s/:spaceId/explore", name: "explore", component: () => import("./views/ExploreView.vue") },
   { path: "/s/:spaceId/lessons/:id", name: "lesson", component: () => import("./views/LessonView.vue") },
@@ -36,21 +37,6 @@ const router = createRouter({
   },
 });
 
-function legacySuffix(path: string): string | null {
-  if (path === "/explore") return "explore";
-  if (path === "/plans/new") return "plans/new";
-  const lesson = path.match(/^\/lessons\/([^/]+)$/);
-  if (lesson) return `lessons/${lesson[1]}`;
-  if (path === "/plans") return "plans";
-  const edit = path.match(/^\/plans\/([^/]+)\/edit$/);
-  if (edit) return `plans/${edit[1]}/edit`;
-  const plan = path.match(/^\/plans\/([^/]+)$/);
-  if (plan) return `plans/${plan[1]}`;
-  if (path === "/records") return "records";
-  if (path === "/me") return "me";
-  return null;
-}
-
 router.beforeEach(async (to) => {
   await bootstrap();
   if (store.user?.purge_at && to.path !== "/privacy") return "/privacy";
@@ -71,10 +57,12 @@ router.beforeEach(async (to) => {
   if (publicPage) return true;
   if (to.name === "account") return true;
 
-  const suffix = legacySuffix(to.path);
-  if (suffix) {
+  if (to.name === "legacy") {
     if (!store.spaceId) return "/account";
-    return { path: `/s/${store.spaceId}/${suffix}`, query: to.query, hash: to.hash, replace: true };
+    // Accept old unscoped links only when the corresponding space page exists.
+    const path = `/s/${store.spaceId}${to.path}`;
+    if (router.resolve(path).name === "legacy") return "/account";
+    return { path, query: to.query, hash: to.hash, replace: true };
   }
   if (to.params.spaceId) {
     const id = Number(to.params.spaceId);

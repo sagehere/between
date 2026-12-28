@@ -35,23 +35,23 @@ onMounted(()=>{
  get("/api/timeline?recent=true").then(r=>recent.value=r.items.slice(0,3)).catch(()=>recent.value=[])
 });
 
-function linkFor(card: any): string {
+function linkFor(card: any) {
   switch (card.type) {
     case "plan":
-      return `/plans/${card.plan_id}`;
+      return { name: "plan-detail", params: { id: card.plan_id } };
     case "review":
     case "review_done":
-      return `/plans/${card.plan_id}?focus=review`;
+      return { name: "plan-detail", params: { id: card.plan_id }, query: { focus: "review" } };
     case "lesson":
-      return `/lessons/${card.lesson_id}`;
+      return { name: "lesson", params: { id: card.lesson_id } };
     case "match":
-      return "/explore?tab=matches";
+      return { name: "explore", query: { tab: "matches" } };
     case "preferences":
-      return "/explore?tab=preferences";
+      return { name: "explore", query: { tab: "preferences" } };
     case "browse":
-      return "/explore?tab=creatives";
+      return { name: "explore", query: { tab: "creatives" } };
     default:
-      return "/";
+      return { name: "home" };
   }
 }
 
@@ -123,9 +123,9 @@ function delayFor(index: number | string): string {
         </div>
       </section>
       <nav class="quick" aria-label="快捷操作">
-        <RouterLink class="card-soft" to="/records?tab=diary&new=1"><Icon name="feather"/>写日记</RouterLink>
-        <RouterLink class="card-soft" to="/records?tab=badges&new=1"><Icon name="star"/>记里程碑</RouterLink>
-        <RouterLink class="card-soft" to="/plans/new"><Icon name="calendar"/>新建计划</RouterLink>
+        <RouterLink class="card-soft" :to="{ name: 'records', query: { tab: 'diary', new: '1' } }"><Icon name="feather"/>写日记</RouterLink>
+        <RouterLink class="card-soft" :to="{ name: 'records', query: { tab: 'badges', new: '1' } }"><Icon name="star"/>记里程碑</RouterLink>
+        <RouterLink class="card-soft" :to="{ name: 'plan-new' }"><Icon name="calendar"/>新建计划</RouterLink>
       </nav>
       <div v-if="!home.partner_present" class="notice notice-gold invite-banner">
         <Icon name="heart" :size="19" />
@@ -172,13 +172,13 @@ function delayFor(index: number | string): string {
         <div class="empty-icon"><Icon name="moon" :size="26" /></div>
         <h3>今晚很安静</h3>
         <p>可以先从一节入门课开始，或者去探索页自由看看创意库。</p>
-        <RouterLink to="/explore" class="btn btn-primary btn-sm">去探索</RouterLink>
+        <RouterLink :to="{ name: 'explore' }" class="btn btn-primary btn-sm">去探索</RouterLink>
       </div>
 
       <button v-if="remaining" class="link mt-12" :aria-expanded="more" @click="more = !more">{{more ? '收起其他建议' : '查看其余 ' + remaining + ' 条建议'}}</button>
       <section class="card mt-16">
-        <div class="row between"><h2 class="section-title">近期动态</h2><RouterLink class="link" to="/records">全部记录 ›</RouterLink></div>
-        <RouterLink class="recent" v-for="r in recent" :key="r.id" to="/records">{{r.label||r.name||r.title||'共同记录'}} <small>{{formatDateTimeShort(r.date)}}</small></RouterLink>
+        <div class="row between"><h2 class="section-title">近期动态</h2><RouterLink class="link" :to="{ name: 'records' }">全部记录 ›</RouterLink></div>
+        <RouterLink class="recent" v-for="r in recent" :key="r.id" :to="{ name: 'records' }">{{r.label||r.name||r.title||'共同记录'}} <small>{{formatDateTimeShort(r.date)}}</small></RouterLink>
         <p v-if="!recent.length" class="muted">还没有近期动态</p>
       </section>
     </template>

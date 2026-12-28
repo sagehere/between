@@ -9,6 +9,9 @@ import Icon from "../components/Icon.vue";
 const route = useRoute();
 const router = useRouter();
 const editingId = computed(() => (route.params.id ? String(route.params.id) : ""));
+const backTo = computed(() => editingId.value
+  ? { name: "plan-detail", params: { id: editingId.value } }
+  : { name: "plans" });
 const loading = ref(true);
 const error = ref("");
 const saving = ref(false);
@@ -201,11 +204,11 @@ async function save() {
       } else {
         toast("计划内容没有变化。", "info");
       }
-      await router.push(`/plans/${data.id}`);
+      await router.push({ name: "plan-detail", params: { id: data.id } });
     } else {
       const data = await post("/api/plans", body);
       toast("计划已创建。请所有参与者分别确认分工与内容。", "success");
-      await router.push(`/plans/${data.id}`);
+      await router.push({ name: "plan-detail", params: { id: data.id } });
     }
   } catch (e: any) {
     formError.value = errorMessage(e);
@@ -217,7 +220,7 @@ async function save() {
 
 <template>
   <div class="page plan-edit-page">
-    <RouterLink :to="editingId ? `/plans/${editingId}` : '/plans'" class="back-link">
+    <RouterLink :to="backTo" class="back-link">
       <Icon name="chevron-left" :size="16" /> {{ editingId ? "返回计划" : "返回计划列表" }}
     </RouterLink>
 
@@ -234,7 +237,7 @@ async function save() {
       <div class="empty-icon"><Icon name="alert" :size="24" /></div>
       <h3>无法编辑这份计划</h3>
       <p>{{ error }}</p>
-      <RouterLink :to="editingId ? `/plans/${editingId}` : '/plans'" class="btn btn-primary btn-sm">返回</RouterLink>
+      <RouterLink :to="backTo" class="btn btn-primary btn-sm">返回</RouterLink>
     </div>
     <template v-else>
       <div v-if="memberCount < 2" class="notice notice-gold mb-16">
@@ -373,7 +376,7 @@ async function save() {
 
         <div v-if="formError" class="error-text form-error" role="alert"><Icon name="alert" :size="16" /> {{ formError }}</div>
         <div class="form-actions">
-          <RouterLink :to="editingId ? `/plans/${editingId}` : '/plans'" class="btn btn-ghost">取消</RouterLink>
+          <RouterLink :to="backTo" class="btn btn-ghost">取消</RouterLink>
           <button type="submit" class="btn btn-primary btn-lg" :disabled="saving || form.participantIds.length < 2">
             <span v-if="saving" class="spinner"></span><Icon v-else name="save" :size="17" />
             {{ saving ? "保存中…" : editingId ? "保存修改并重新确认" : "保存计划，等待参与者确认" }}

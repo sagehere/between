@@ -82,8 +82,9 @@ async function submit() {
     }
     const firstSpace = Array.isArray(data.spaces) ? data.spaces[0] : data.space;
     const fallback = firstSpace ? `/s/${firstSpace.id}/home` : "/account";
-    const redirect = typeof route.query.redirect === "string" && route.query.redirect.startsWith("/") ? route.query.redirect : fallback;
-    await router.replace(redirect.startsWith("/s/") || redirect.startsWith("/join/") || redirect === "/account" || redirect === "/admin" ? redirect : fallback);
+    const redirect = route.query.redirect;
+    const local = typeof redirect === "string" && /^\/(?![\/\\])/.test(redirect);
+    await router.replace(local ? redirect : fallback);
   } catch (e: any) {
     error.value = errorMessage(e);
   } finally {

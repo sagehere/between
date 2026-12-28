@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { del, errorMessage, get, patch, post, put } from "../api";
-import { toast } from "../store";
+import { spacePath, toast } from "../store";
 import Icon from "../components/Icon.vue";
 
 type Kind = "lessons" | "topics" | "creatives" | "templates";
@@ -540,7 +540,7 @@ const pendingCount = computed(() => overview.value?.pending_candidates ?? 0);
 
 <template>
   <div class="page admin-page">
-    <RouterLink to="/me" class="back-link"><Icon name="chevron-left" :size="16" /> 返回我的</RouterLink>
+    <RouterLink :to="spacePath('me')" class="back-link"><Icon name="chevron-left" :size="16" /> 返回我的</RouterLink>
 
     <div class="page-head">
       <div>

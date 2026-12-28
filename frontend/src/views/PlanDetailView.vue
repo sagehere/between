@@ -293,14 +293,14 @@ async function saveReview(submit: boolean) {
 
 <template>
   <div class="page plan-detail-page">
-    <RouterLink to="/plans" class="back-link"><Icon name="chevron-left" :size="16" /> 返回计划列表</RouterLink>
+    <RouterLink :to="{ name: 'plans' }" class="back-link"><Icon name="chevron-left" :size="16" /> 返回计划列表</RouterLink>
 
     <div v-if="loading && !plan" class="loading-line"><span class="spinner"></span> 正在展开这份约定…</div>
     <div v-else-if="error" class="empty-state">
       <div class="empty-icon"><Icon name="alert" :size="24" /></div>
       <h3>没有找到这份计划</h3>
       <p>{{ error }}</p>
-      <RouterLink to="/plans" class="btn btn-primary btn-sm">回到计划列表</RouterLink>
+      <RouterLink :to="{ name: 'plans' }" class="btn btn-primary btn-sm">回到计划列表</RouterLink>
     </div>
 
     <template v-else-if="plan">
@@ -312,7 +312,7 @@ async function saveReview(submit: boolean) {
             <span class="tag tag-muted">第 {{ plan.version }} 版</span>
             <span v-if="plan.my_role_label" class="tag tag-muted">我的角色：{{ plan.my_role_label }}</span>
           </div>
-          <RouterLink v-if="plan.can.edit" :to="`/plans/${plan.id}/edit`" class="btn btn-ghost btn-sm">
+          <RouterLink v-if="plan.can.edit" :to="{ name: 'plan-edit', params: { id: plan.id } }" class="btn btn-ghost btn-sm">
             <Icon name="edit" :size="15" /> 修改计划
           </RouterLink>
         </div>

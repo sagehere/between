@@ -24,7 +24,7 @@ const progressLabel = computed(() => {
   return "尚未开始";
 });
 
-const directory = computed(() => ({path: "/explore", query: {tab:"courses", category: route.query.category, focus:route.params.id as string}}));
+const directory = computed(() => ({name: "explore", query: {tab:"courses", category: route.query.category, focus:route.params.id as string}}));
 const catalog = ref<any[]>([]);
 const sequence = computed(() => {
   const category = route.query.category;
@@ -191,7 +191,7 @@ watch(
       </p>
       <nav v-if="position >= 0" class="steps" aria-label="连续学习">
         <template v-for="offset in [-1,1]" :key="offset">
-          <RouterLink v-if="sequence[position+offset]" class="card-soft" :to="{path:'/lessons/'+encodeURIComponent(sequence[position+offset].id), query:route.query}">
+          <RouterLink v-if="sequence[position+offset]" class="card-soft" :to="{name: 'lesson', params: { id: sequence[position+offset].id }, query:route.query}">
             {{ offset < 0 ? '‹ 上节课' : '下节课 ›' }}
             <small>{{ sequence[position+offset].title }}</small>
           </RouterLink>

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { errorMessage, get, post } from "../api";
-import { closeAssistant, store, toast } from "../store";
+import { closeAssistant, spacePath, store, toast } from "../store";
 import Icon from "./Icon.vue";
 
 interface AssistantMessage {
@@ -72,7 +72,7 @@ function close() {
 
 function goConsents() {
   close();
-  router.push({ path: "/me", query: { section: "ai" } });
+  router.push({ path: spacePath("me"), query: { section: "ai" } });
 }
 
 function pushAssistant(text: string, extra: Partial<AssistantMessage> = {}) {
@@ -149,7 +149,7 @@ function useDraft(draft: any) {
   if (!draft) return;
   sessionStorage.setItem("between_ai_draft", JSON.stringify({ draft, savedAt: Date.now() }));
   closeAssistant();
-  router.push({ path: "/plans/new", query: { draft: "ai" } });
+  router.push({ path: spacePath("plans/new"), query: { draft: "ai" } });
   toast("已将 AI 草案填入表单，请逐项检查后再保存。", "info");
 }
 

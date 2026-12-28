@@ -161,7 +161,7 @@ async function doLogout() {
       <!-- preference changes -->
       <details class="card mt-12">
         <summary>偏好变化 <small>{{ history.length }} 项</small></summary>
-          <RouterLink to="/explore?tab=preferences" class="btn btn-ghost btn-sm">去回答偏好卡</RouterLink>
+          <RouterLink :to="{ name: 'explore', query: { tab: 'preferences' } }" class="btn btn-ghost btn-sm">去回答偏好卡</RouterLink>
         <div v-if="history.length === 0" class="card-soft history-empty">
           <Icon name="layers" :size="20" />
           <p class="small muted">你还没有回答过偏好卡。每次改变选择都会记录在这里，只有你自己能看到。</p>

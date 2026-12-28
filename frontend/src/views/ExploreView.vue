@@ -28,7 +28,7 @@ const tab = ref<TabKey>(normalizeTab(route.query.tab));
 
 function setTab(next: TabKey) {
   if (tab.value === next) return;
-  router.replace({ path: "/explore", query: { tab: next } });
+  router.replace({ name: "explore", query: { tab: next } });
 }
 
 // ------------------------------ courses ------------------------------
@@ -368,7 +368,7 @@ onMounted(() => {
             <RouterLink
               v-for="lesson in group.items"
               :key="lesson.id"
-              :id="'lesson-' + lesson.id" :to="{path: '/lessons/' + encodeURIComponent(lesson.id), query: {category: lessonCategory}}"
+              :id="'lesson-' + lesson.id" :to="{name: 'lesson', params: { id: lesson.id }, query: {category: lessonCategory}}"
               class="lesson-card"
               :class="{ done: lesson.progress === 'completed', started: lesson.progress === 'started' }"
             >
@@ -452,7 +452,7 @@ onMounted(() => {
             <h3 class="creative-title">{{ item.title }}</h3>
             <p class="creative-desc">{{ item.description }}</p>
             <p v-if="item.caution" class="creative-caution"><Icon name="shield" :size="14" /> {{ item.caution }}</p>
-            <RouterLink class="small link guide-entry" :to="{ path: '/guides', query: { target_kind: 'creative', target_id: item.id } }">获取玩法指导</RouterLink>
+            <RouterLink class="small link guide-entry" :to="{ name: 'guides', query: { target_kind: 'creative', target_id: item.id } }">获取玩法指导</RouterLink>
             <div class="creative-foot">
               <div class="chip-row">
                 <span v-for="t in item.tags" :key="t" class="hashtag">#{{ t }}</span>
@@ -526,7 +526,7 @@ onMounted(() => {
               </div>
               <RouterLink
                 class="small link guide-entry"
-                :to="{ path: '/guides', query: { target_kind: 'topic', target_id: currentTopic.id } }"
+                :to="{ name: 'guides', query: { target_kind: 'topic', target_id: currentTopic.id } }"
                 @pointerdown.stop
               >获取这个主题的玩法指导</RouterLink>
               <p class="swipe-tip">点选后请保存，翻页不会修改偏好</p>
@@ -573,7 +573,7 @@ onMounted(() => {
               <summary>{{ idea.title }} · {{ INTENSITY_LABELS[idea.intensity] }}</summary>
               <p class="creative-desc">{{ idea.description }}</p>
               <p v-if="idea.caution" class="creative-caution">{{ idea.caution }}</p>
-              <RouterLink class="small link guide-entry" :to="{ path: '/guides', query: { target_kind: 'creative', target_id: idea.id } }">获取玩法指导</RouterLink>
+              <RouterLink class="small link guide-entry" :to="{ name: 'guides', query: { target_kind: 'creative', target_id: idea.id } }">获取玩法指导</RouterLink>
             </details>
           </div>
           <p class="prefs-note small faint">
@@ -688,7 +688,7 @@ onMounted(() => {
             <template v-if="item.level === 'learn'">
               <h4 class="match-subtitle"><Icon name="book" :size="15" /> 推荐入门课程</h4>
               <div class="linked-lessons">
-                <RouterLink v-for="lesson in item.lessons" :key="lesson.id" :to="`/lessons/${lesson.id}`" class="linked-lesson">
+                <RouterLink v-for="lesson in item.lessons" :key="lesson.id" :to="{ name: 'lesson', params: { id: lesson.id } }" class="linked-lesson">
                   <span class="grow">
                     <strong>{{ lesson.title }}</strong>
                     <small>{{ lesson.summary }}</small>
@@ -712,7 +712,7 @@ onMounted(() => {
                   <small v-if="creative.caution"><Icon name="shield" :size="12" /> {{ creative.caution }}</small>
                 </div>
               </div>
-              <RouterLink :to="{ path: '/plans/new', query: { topic: item.topic.id } }" class="btn btn-primary btn-sm mt-12">
+              <RouterLink :to="{ name: 'plan-new', query: { topic: item.topic.id } }" class="btn btn-primary btn-sm mt-12">
                 <Icon name="calendar" :size="15" /> 用这个主题新建计划
               </RouterLink>
               <p class="match-note"><Icon name="info" :size="15" /> {{ item.note }}</p>
