@@ -505,6 +505,7 @@ onMounted(() => {
         </div>
         <div v-else class="swipe-wrap">
           <div class="swipe-stage">
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="submittingChoice" @click="goTopic(-1)"><Icon name="chevron-left" :size="15" /> 上一张</button>
             <div
               :key="currentTopic.id"
               class="swipe-card card"
@@ -531,6 +532,7 @@ onMounted(() => {
               >获取这个主题的玩法指导</RouterLink>
               <p class="swipe-tip">点选后请保存，翻页不会修改偏好</p>
             </div>
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="submittingChoice" @click="goTopic(1)">下一张 <Icon name="chevron-right" :size="15" /></button>
           </div>
 
           <div class="choice-buttons">
@@ -557,10 +559,8 @@ onMounted(() => {
           </button>
           <div class="swipe-nav">
             <button v-if="!currentChoice" class="link" @click="goTopic(1)">跳过</button>
-            <button type="button" class="btn btn-ghost btn-sm" :disabled="submittingChoice" @click="goTopic(-1)"><Icon name="chevron-left" :size="15" /> 上一张</button>
             <button v-if="unansweredCount > 0" type="button" class="link small" @click="jumpToUnanswered">还有 {{ unansweredCount }} 张未作答 · 跳过去</button>
             <span v-else class="small faint">全部完成，可以回看修改</span>
-            <button type="button" class="btn btn-ghost btn-sm" :disabled="submittingChoice" @click="goTopic(1)">下一张 <Icon name="chevron-right" :size="15" /></button>
           </div>
           <SpaceNotes :key="currentTopic.id" kind="topic" :target="currentTopic.id" />
           <div class="mt-16">
@@ -802,14 +802,14 @@ onMounted(() => {
 /* preferences */
 .prefs-status { margin-bottom: 12px; padding: 0 4px; }
 .swipe-wrap { max-width: 600px; margin: 0 auto; }
-.swipe-stage { padding: 16px 0; }
+.swipe-stage { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px; padding: 16px 0; }
+.swipe-stage > .btn { writing-mode: vertical-rl; width: 32px; padding: 12px 0; }
 .pref-list { display:grid; gap:10px; margin-top:16px }
 .pref-list button { text-align:left; color:inherit; padding:14px; cursor:pointer }
 .pref-list small { display:block; margin-top:6px; color:var(--muted) }
 .choice-btn[aria-pressed=true] { outline:2px solid var(--gold); background:#453651 }
 .save-pref { width:100%; margin-top:16px }
 .swipe-card {
-  margin: 0 34px;
   padding: 22px 22px 18px;
   border-radius: 26px;
   border-color: rgba(188, 179, 240, 0.2);
@@ -917,7 +917,7 @@ onMounted(() => {
 @media (max-width: 420px) {
   .choice-btn { padding: 9px 10px; gap: 8px; }
   .choice-icon { width: 30px; height: 30px; border-radius: 10px; }
-  .swipe-card { margin: 0 26px; padding: 18px 17px 16px; min-height: 300px; }
+  .swipe-card { padding: 18px 17px 16px; min-height: 300px; }
   .desktop-br { display: none; }
 }
 @media (max-width: 759px) {
