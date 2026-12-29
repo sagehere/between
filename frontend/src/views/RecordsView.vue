@@ -585,6 +585,7 @@ onMounted(()=>{loadActive();if(tab.value==="diary"&&route.query.new)startNewDiar
              <template v-for="(label,key) in labels" :key="key"><label v-if="currentEntry.extra?.[key]"><input type="checkbox" :value="key" v-model="fields">{{label}}</label></template>
              <label><input type="checkbox" v-model="discussion">允许评论</label>
             </div>
+            <p class="small muted mt-12">按空间和收件人的设置，分享的文字可能推送到外部平台。撤回分享无法收回已送达的消息。</p>
             <p class="small faint mt-12"><Icon name="shield" :size="12" /> 分享给空间成员不会自动允许 AI 使用这段文字。</p>
           </div>
           <div class="modal-foot">

@@ -130,7 +130,7 @@ def test_timeline_and_badges_only_use_shared_review_content(env, couple):
     assert "ALICE_SHARE_温暖灯光" not in tl and "ALICE_SECRET" not in tl
     assert "first_shared_review" not in {m["code"] for m in a.get("/api/milestones").json()["items"] if m["awarded"]}
     # Submit Alice's review -> her shared item appears, nothing private does.
-    assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 200
+    assert a.post(f"/api/plans/{pid}/reviews/submit", json={"version": r.json()["my_review"]["updated_at"]}).status_code == 200
     tl_json = json.dumps(b.get("/api/timeline").json(), ensure_ascii=False)
     assert "badge-first_shared_review" in tl_json
     assert "ALICE_SHARE_温暖灯光" in tl_json
@@ -146,11 +146,11 @@ def test_timeline_and_badges_only_use_shared_review_content(env, couple):
         "comfort": 2, "satisfaction": 3, "trust": 5, "will_again": 4,
         "sensory_memory": "BOB_SHARE_很安静", "next_tweak": "BOB_SECRET_只给自己",
     }
-    submit_review(b, pid, bob_values, [], template_id="R05", template_items=items)
+    submitted = submit_review(b, pid, bob_values, [], template_id="R05", template_items=items)
     assert "badge-mutual_share" not in a.get("/api/timeline").text
     assert b.put(
         f"/api/plans/{pid}/reviews",
-        json={"template_id": "R05", "fields": make_review_fields(items, bob_values, ["trust"])},
+        json={"template_id": "R05", "version": submitted["my_review"]["updated_at"], "fields": make_review_fields(items, bob_values, ["trust"])},
     ).is_success
     assert "badge-mutual_share" in a.get("/api/timeline").text
     earned = {m["code"] for m in a.get("/api/milestones").json()["items"] if m["awarded"]}

@@ -121,8 +121,9 @@ def test_ai_request_scope_consent_and_withdrawal(env, couple):
          "shared": item["key"] == "favorite"}
         for item in items
     ]
-    assert a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": fields}).status_code == 200
-    assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 200
+    saved = a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": fields})
+    assert saved.status_code == 200
+    assert a.post(f"/api/plans/{pid}/reviews/submit", json={"version": saved.json()["my_review"]["updated_at"]}).status_code == 200
     diary = a.post("/api/diary", json={"title": "DIARY_PRIVATE_TITLE", "content": "DIARY_PRIVATE_PART_只给自己\n\nDIARY_SHARED_PART_愿意分享"}).json()
     assert a.post(f"/api/diary/{diary['id']}/share", json={"mode": "excerpt", "text": "DIARY_SHARED_PART_愿意分享"}).status_code == 200
     share = f"/api/diary/{diary['id']}/share"
@@ -238,6 +239,16 @@ def test_ai_request_scope_consent_and_withdrawal(env, couple):
     r = _chat(a)
     assert "milestones" not in r.json()["used_categories"]
     assert "初次同行" not in _messages_text(calls[-1])
+
+    # A stale tab cannot reintroduce a withdrawn field even with AI consent enabled.
+    _set_consent(a, "shared_reviews", True)
+    url = f"/api/plans/{pid}/reviews"
+    version = a.get(url).json()["my_review"]["updated_at"]
+    old = dict(template_id="R01", version=version, fields=fields)
+    assert a.put(url, json=dict(old, fields=[dict(f, shared=False) for f in fields])).is_success
+    assert a.put(url, json=old).status_code == 409
+    assert "shared_reviews" in _chat(b).json()["used_categories"]
+    assert "REVIEW_ALICE_SHARED" not in _messages_text(calls[-1])
 
     # Usage logs store only metadata, never prompt/response bodies.
     db = ai_env.raw_db()

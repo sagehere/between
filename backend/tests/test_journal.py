@@ -13,6 +13,21 @@ from app.backup import create_backup, restore_backup
 from support import create_plan
 
 
+def test_diary_draft_preserves_original_version(couple):
+    a = couple["a"]
+    entry = a.post("/api/diary", json={"content": "原文"}).json()
+    path = f"/api/diary/{entry['id']}"
+    draft = f"/api/drafts/{entry['id']}"
+    body = dict(title="记录", content="旧草稿", version=entry["updated_at"], extra={})
+    assert a.put(draft, json=body).is_success
+    assert a.put(path, json=dict(body, content="新版")).is_success
+    saved = a.get(draft).json()
+    assert saved["version"] == entry["updated_at"]
+    assert a.put(path, json=saved).status_code == 409
+    assert a.post("/api/diary", json=saved).json()["content"] == "旧草稿"
+    assert a.get(path).json()["content"] == "新版"
+
+
 def test_photo_share_and_discussion(env,couple):
     a,b = couple["a"], couple["b"]
     image = io.BytesIO()

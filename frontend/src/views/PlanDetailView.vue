@@ -20,6 +20,7 @@ const templates = ref<any[]>([]);
 const selectedTemplate = ref("R01");
 const reviewDraft = ref<any>(null);
 const reviewError = ref("");
+const previousAnswers = ref("");
 const reviewBusy = ref(false);
 const reviewsLoading = ref(false);
 
@@ -116,6 +117,7 @@ async function loadTopics() {
 
 function populateReviewDraft(myReview: any) {
   reviewDraft.value = {
+    version: myReview.updated_at,
     template_id: myReview.template_id,
     template_name: myReview.template_name,
     status: myReview.status,
@@ -180,6 +182,7 @@ watch(
   () => route.params.id,
   () => {
     reviewDraft.value = null;
+    previousAnswers.value = "";
     selectedTemplate.value = "R01";
     load();
   },
@@ -189,7 +192,7 @@ async function act(action: string) {
   if (busy.value || !plan.value) return;
   if (action === "cancel" && !window.confirm("确定取消这份计划吗？取消后不能恢复。")) return;
   if (action === "end" && !window.confirm("结束后，你们可以各自填写复盘。确定结束本次探索吗？")) return;
-  if (action === "pause" && !window.confirm("暂停计划后，恢复时需要双方重新进行开始前确认。确定暂停吗？")) return;
+  if (action === "pause" && !window.confirm("暂停计划后，恢复时需要所有参与者重新进行开始前确认。确定暂停吗？")) return;
   busy.value = action;
   try {
     const id = encodeURIComponent(planId.value);
@@ -206,12 +209,12 @@ async function act(action: string) {
     else if (action === "end") data = await post(`/api/plans/${id}/end`);
     if (!data) return;
     plan.value = data;
-    if (action === "agree") toast(data.state === "agreed" ? "你们已经共同商定这一版计划。" : "已确认这一版计划，等待对方确认。", "success");
-    else if (action === "ready") toast(data.state === "ready" ? "双方都确认此刻愿意开始。" : "已确认此刻仍愿意，等待对方确认。", "success");
+    if (action === "agree") toast(data.state === "agreed" ? "你们已经共同商定这一版计划。" : "已确认这一版计划，等待其他参与者确认。", "success");
+    else if (action === "ready") toast(data.state === "ready" ? "所有参与者都确认此刻愿意开始。" : "已确认此刻仍愿意，等待其他参与者确认。", "success");
     else if (action === "withdraw-agree" || action === "withdraw-ready") toast("已撤回你的确认。", "success");
     else if (action === "start") toast("探索开始了。慢慢来。", "success");
     else if (action === "pause") toast("计划已暂停。", "info");
-    else if (action === "resume") toast("计划已恢复，请双方重新完成开始前确认。", "info");
+    else if (action === "resume") toast("计划已恢复，请所有参与者重新完成开始前确认。", "info");
     else if (action === "cancel") toast("计划已取消。", "info");
     else if (action === "end") {
       toast("本次探索已结束。现在可以各自填写复盘。", "success");
@@ -265,6 +268,7 @@ async function saveReview(submit: boolean) {
   try {
     const id = encodeURIComponent(planId.value);
     const payload = {
+      version: reviewDraft.value.version,
       template_id: reviewDraft.value.template_id,
       fields: fields.map((f: any) => ({
         key: f.key,
@@ -273,8 +277,9 @@ async function saveReview(submit: boolean) {
       })),
     };
     const saved = await put(`/api/plans/${id}/reviews`, payload);
+    reviewDraft.value.version = saved.my_review.updated_at;
     if (submit) {
-      const submitted = await post(`/api/plans/${id}/reviews/submit`);
+      const submitted = await post(`/api/plans/${id}/reviews/submit`, { version: saved.my_review.updated_at });
       reviewData.value = submitted;
       if (submitted.my_review) populateReviewDraft(submitted.my_review);
       toast("你的复盘已提交。未分享的内容始终只有你自己可见。", "success");
@@ -284,6 +289,10 @@ async function saveReview(submit: boolean) {
       toast(saved.my_review?.status === "submitted" ? "已保存，分享设置立即生效。" : "草稿已保存。", "success");
     }
   } catch (e: any) {
+    if (e.status === 409) {
+      previousAnswers.value = fields.map((f: any) => f.label + "：" + (f.value ?? "")).join("\n");
+      await loadReviews();
+    }
     reviewError.value = errorMessage(e);
   } finally {
     reviewBusy.value = false;
@@ -483,7 +492,7 @@ async function saveReview(submit: boolean) {
             <Icon name="x" :size="16" /> 取消计划
           </button>
         </div>
-        <p v-if="plan.can.pause || plan.can.cancel" class="small faint confirm-foot">任何一方都可以随时暂停或取消，不需要解释。暂停或取消不会被视为「不配合」。</p>
+        <p v-if="plan.can.pause || plan.can.cancel" class="small faint confirm-foot">任何参与者都可以随时暂停或取消，不需要解释。暂停或取消不会被视为「不配合」。</p>
       </section>
 
       <!-- history -->
@@ -505,9 +514,9 @@ async function saveReview(submit: boolean) {
 
       <!-- reviews -->
       <section v-if="plan.lifecycle === 'ended'" id="review-section" class="card review-card">
-        <p class="eyebrow"><Icon name="pen" :size="14" /> 双人复盘</p>
+        <p class="eyebrow"><Icon name="pen" :size="14" /> {{ plan.participant_count > 2 ? "多人复盘" : "双人复盘" }}</p>
         <h2 class="detail-heading big">各自填写，逐项决定分享</h2>
-        <p class="small muted review-lead">{{ reviewData?.privacy_note || "两人独立填写，每项内容由你决定是否分享给伴侣。" }}</p>
+        <p class="small muted review-lead">{{ reviewData?.privacy_note || "参与者独立填写，每项内容由你决定是否分享给其他参与者。" }}</p>
 
         <div v-if="reviewsLoading && !reviewData" class="loading-line"><span class="spinner"></span> 正在读取复盘…</div>
         <template v-else-if="reviewData">
@@ -521,7 +530,7 @@ async function saveReview(submit: boolean) {
 
             <p v-if="!reviewDraft && !templates.length" class="muted">暂无可用复盘模板，请联系管理员。</p>
             <template v-else-if="!reviewDraft">
-              <p class="small muted mt-8">选择一套适合这次体验的复盘模板。提交前，每一项都可以单独决定是否分享给伴侣。</p>
+              <p class="small muted mt-8">选择一套适合这次体验的复盘模板。提交前，每一项都可以单独决定是否分享给其他参与者。</p>
               <div class="template-list">
                 <button
                   v-for="t in templates"
@@ -542,15 +551,19 @@ async function saveReview(submit: boolean) {
             </template>
 
             <template v-else>
-              <p class="review-template-line">模板：{{ reviewDraft.template_name }} <span v-if="reviewDraft.status === 'submitted'" class="green-text">· 修改分享设置会立即生效</span></p>
+              <p class="review-template-line">模板：{{ reviewDraft.template_name }} <span v-if="reviewDraft.status === 'submitted'" class="green-text">· 分享设置保存后生效</span></p>
+              <details v-if="previousAnswers" class="mb-14">
+                <summary>查看本页冲突前的回答（仅供核对，离开后清除）</summary>
+                <textarea readonly rows="5" aria-label="冲突前的回答" :value="previousAnswers"></textarea>
+              </details>
               <div class="review-fields">
                 <div v-for="field in reviewDraft.fields" :key="field.key" class="review-field" :class="{ shared: field.shared }">
                   <div class="row between wrap review-field-head">
                     <label class="label">{{ field.label }}</label>
                     <label class="share-toggle" :class="{ on: field.shared }">
-                      <input v-model="field.shared" type="checkbox" />
+                      <input v-model="field.shared" type="checkbox" :disabled="reviewBusy" />
                       <Icon :name="field.shared ? 'eye' : 'eye-off'" :size="14" />
-                      {{ field.shared ? "分享给伴侣" : "仅自己可见" }}
+                      {{ field.shared ? (plan.participant_count > 2 ? "分享给其他参与者" : "分享给伴侣") : "仅自己可见" }}
                     </label>
                   </div>
                   <p v-if="field.hint" class="input-hint">{{ field.hint }}</p>
@@ -559,14 +572,14 @@ async function saveReview(submit: boolean) {
                       v-for="n in rangeValues(field.min ?? 1, field.max ?? 5)"
                       :key="n"
                       type="button"
-                      class="scale-btn"
+                      class="scale-btn" :disabled="reviewBusy"
                       :class="{ active: field.value === n }"
                       :aria-pressed="field.value === n"
                       @click="field.value = n"
                     >{{ n }}</button>
                     <span class="small faint scale-hint">{{ field.value === null || field.value === "" ? "尚未选择" : `已选 ${field.value} / ${field.max ?? 5}` }}</span>
                   </div>
-                  <textarea v-else v-model="field.value" rows="3" maxlength="5000" :placeholder="field.hint || '写下你的感受……'"></textarea>
+                  <textarea v-else v-model="field.value" :disabled="reviewBusy" rows="3" maxlength="5000" :placeholder="field.hint || '写下你的感受……'"></textarea>
                 </div>
               </div>
               <p v-if="reviewError" class="error-text review-error"><Icon name="alert" :size="15" /> {{ reviewError }}</p>
@@ -587,12 +600,12 @@ async function saveReview(submit: boolean) {
 
           <div class="partner-shared">
             <h3 class="sub-heading"><Icon name="heart" :size="16" /> {{ reviewData.partner_name || "伴侣" }}愿意分享的部分</h3>
-            <div v-if="reviewData.partner_shared.length === 0" class="empty-inline">
-              伴侣还没有分享任何复盘内容。未勾选分享的字段永远不会显示在这里，也无法从平均分中推算。
+            <div v-if="reviewData.participants_shared.length === 0" class="empty-inline">
+              其他参与者还没有分享任何复盘内容。未勾选分享的字段永远不会显示在这里，也无法从平均分中推算。
             </div>
             <div v-else class="shared-list">
-              <div v-for="entry in reviewData.partner_shared" :key="entry.key" class="shared-entry">
-                <span class="shared-label">{{ entry.label }}</span>
+              <div v-for="entry in reviewData.participants_shared" :key="`${entry.author_id}-${entry.key}`" class="shared-entry">
+                <span class="shared-label"><strong v-if="plan.participant_count > 2">{{ entry.author_name }} · </strong>{{ entry.label }}</span>
                 <div v-if="entry.type === 'scale'" class="shared-scale"><strong>{{ entry.value }}</strong><span>/ 5</span></div>
                 <blockquote v-else class="quote">{{ entry.value }}</blockquote>
               </div>

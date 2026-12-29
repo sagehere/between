@@ -150,7 +150,7 @@ def submit_review(
     fields = make_review_fields(template_items, values, shared_keys)
     r = client.put(f"/api/plans/{plan_id}/reviews", json={"template_id": template_id, "fields": fields})
     assert r.status_code == 200, r.text
-    r = client.post(f"/api/plans/{plan_id}/reviews/submit")
+    r = client.post(f"/api/plans/{plan_id}/reviews/submit", json={"version": r.json()["my_review"]["updated_at"]})
     assert r.status_code == 200, r.text
     return r.json()
 

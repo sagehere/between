@@ -119,6 +119,7 @@ def picture(pid: int, share: int = 0, user=User, db=DB, cipher=Key):
 
 
 class Draft(BaseModel):
+    version: str | None = None
     title: str = Field(max_length=100)
     content: str = Field(max_length=60000)
     extra: Details

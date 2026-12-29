@@ -305,16 +305,16 @@ def test_reviews_privacy_selective_sharing_and_averages(env, couple):
     r = a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": partial})
     assert r.status_code == 200
     assert r.json()["my_review"]["status"] == "draft"
-    assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 422
+    assert a.post(f"/api/plans/{pid}/reviews/submit", json={"version": r.json()["my_review"]["updated_at"]}).status_code == 422
     # Draft shares are not visible to the partner.
     view_b = b.get(f"/api/plans/{pid}/reviews").json()
     assert view_b["partner_shared"] == []
     assert view_b["shared_averages"] == []
     # Finish the draft and submit.
-    r = a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": alice_fields})
+    r = a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "version": r.json()["my_review"]["updated_at"], "fields": alice_fields})
     assert r.status_code == 200
     assert r.json()["my_review"]["status"] == "draft"
-    r = a.post(f"/api/plans/{pid}/reviews/submit")
+    r = a.post(f"/api/plans/{pid}/reviews/submit", json={"version": r.json()["my_review"]["updated_at"]})
     assert r.status_code == 200, r.text
     mine = r.json()["my_review"]
     assert mine["status"] == "submitted"
@@ -353,7 +353,7 @@ def test_reviews_privacy_selective_sharing_and_averages(env, couple):
     r = b.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": bob_fields})
     assert r.status_code == 200 and r.json()["my_review"]["status"] == "draft"
     # Even in Bob's own response, Alice's shared average is computed only from shared fields.
-    assert b.post(f"/api/plans/{pid}/reviews/submit").status_code == 200
+    assert b.post(f"/api/plans/{pid}/reviews/submit", json={"version": r.json()["my_review"]["updated_at"]}).status_code == 200
     view_a = a.get(f"/api/plans/{pid}/reviews").json()
     shared_b = {entry["key"]: entry["value"] for entry in view_a["partner_shared"]}
     assert shared_b == {
@@ -386,7 +386,7 @@ def test_reviews_privacy_selective_sharing_and_averages(env, couple):
 
     # Changing a share flag after submission takes effect immediately for the partner's view.
     alice_fields_updated = make_review_fields(items, alice_values, ["favorite"])
-    r = a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": alice_fields_updated})
+    r = a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "version": own["updated_at"], "fields": alice_fields_updated})
     assert r.status_code == 200 and r.json()["my_review"]["status"] == "submitted"
     view_b = b.get(f"/api/plans/{pid}/reviews").json()
     assert {entry["key"] for entry in view_b["partner_shared"]} == {"favorite"}
@@ -418,7 +418,28 @@ def test_review_requires_matching_template_fields(env, couple):
     assert r.status_code == 200
     # The first save fixed the template at R02.
     assert a.put(f"/api/plans/{pid}/reviews", json={"template_id": "R01", "fields": []}).status_code == 409
-    assert a.post(f"/api/plans/{pid}/reviews/submit").status_code == 422
+    assert a.post(f"/api/plans/{pid}/reviews/submit", json={"version": r.json()["my_review"]["updated_at"]}).status_code == 422
+
+
+def test_stale_review_cannot_submit_or_restore_sharing(couple):
+    a, b = couple["a"], couple["b"]
+    pid = ended_plan(a, b, couple["alice"]["id"], couple["bob"]["id"])["id"]
+    url = f"/api/plans/{pid}/reviews"
+    items = next(t["items"] for t in a.get("/api/review-templates").json()["items"] if t["id"] == "R01")
+    body = {"template_id": "R01", "fields": make_review_fields(items, {}, ["comfort"])}
+    first = a.put(url, json=body).json()["my_review"]["updated_at"]
+    assert a.put(url, json=body).status_code == 409
+    updated = a.put(url, json=dict(body, version=first)).json()["my_review"]
+    assert a.post(url + "/submit", json={"version": first}).status_code == 409
+    assert not b.get(url).json()["partner_shared"]
+    submitted = a.post(url + "/submit", json={"version": updated["updated_at"]}).json()["my_review"]
+    assert b.get(url).json()["participants_shared"][0]["author_id"] == couple["alice"]["id"]
+    body["version"] = submitted["updated_at"]
+    assert a.put(url, json=dict(body, fields=make_review_fields(items, {}, []))).is_success
+    body["fields"][1]["value"] = 4
+    assert a.put(url, json=body).status_code == 409
+    view = b.get(url).json()
+    assert not view["participants_shared"] and not view["partner_shared"] and not view["shared_averages"]
 
 
 def test_removed_review_template_preserves_draft(couple):
@@ -429,9 +450,13 @@ def test_removed_review_template_preserves_draft(couple):
     fields = make_review_fields(template["items"], dict(
         comfort=5, satisfaction=4, trust=5, will_again=4, favorite="海边", adjust="时间"), [])
     payload = {"template_id":"R01", "fields":fields}
-    assert a.put(url, json=payload).is_success
+    saved = a.put(url, json=payload)
+    assert saved.is_success
     assert a.delete("/api/admin/content/templates/R01").is_success
     assert b.put(url, json=payload).status_code == 409
-    assert a.put(url, json=payload).is_success
-    assert a.post(url+"/submit").is_success
+    payload["version"] = saved.json()["my_review"]["updated_at"]
+    saved = a.put(url, json=payload)
+    assert saved.is_success
+    payload["version"] = saved.json()["my_review"]["updated_at"]
+    assert a.post(url+"/submit", json={"version": payload["version"]}).is_success
     assert a.get(url).json()["my_review"]["template_id"] == "R01"

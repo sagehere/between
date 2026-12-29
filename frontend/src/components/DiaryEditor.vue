@@ -10,11 +10,13 @@ const base="/api/spaces/"+store.spaceId
 const draft=base+"/drafts/"+(props.entry?.id||0)
 const title=ref(props.entry?.title||""),editor=ref<HTMLElement>(),ready=ref(false),busy=ref(false),status=ref("")
 const meta=reactive<any>({photos:[],mood:"",weather:"",tags:"",date:"",favorite:false,...JSON.parse(JSON.stringify(props.entry?.extra||{}))})
+const version=ref<string|null>(props.entry?.updated_at??null)
+const saveCopy=ref(false)
 const actions=["润色","续写","生成标题","总结"]
 const prompt=ref(""),answer=ref(""),task=ref(""),failed=ref<File[]>([])
 let selection:Range|null=null,timer:number,queue=Promise.resolve(),closed=false,dirty=false
 function payload(){
- return {title:title.value,content:editor.value!.innerText,extra:{...meta,html:safeHTML(editor.value!.innerHTML,meta.photos,-1)},version:props.entry?.updated_at}
+ return {title:title.value,content:editor.value!.innerText,extra:{...meta,html:safeHTML(editor.value!.innerHTML,meta.photos,-1)},version:version.value}
 }
 function flush(){
  clearTimeout(timer)
@@ -39,7 +41,12 @@ async function loadDraft(){
    const saved=await get(draft)
    if(closed)return
    let data=props.entry
-   if(saved&&confirm("发现未完成的草稿，是否恢复？")){data=saved;title.value=saved.title;Object.assign(meta,saved.extra)}
+   const stale=props.entry&&saved&&(!saved.version||saved.version!==props.entry.updated_at)
+   if(saved&&confirm(stale?"草稿与当前日记版本不一致。恢复后只能另存为新日记，原文不变。要恢复吗？":"发现未完成的草稿，是否恢复？")){
+     data=saved;title.value=saved.title;Object.assign(meta,saved.extra)
+     version.value=saved.version??null
+     saveCopy.value=!!stale
+   }
    if(data?.extra?.html)editor.value!.innerHTML=safeHTML(data.extra.html,meta.photos,0,true)
    else editor.value!.innerText=data?.content||""
    ready.value=true
@@ -111,18 +118,21 @@ function apply(){
  task.value=""
 }
 async function finish(save:boolean){
- if(busy.value)return
+ if(busy.value||!ready.value)return
  busy.value=true;flush();await queue
  try{
    let result
    if(save){
      const body=payload()
-     result=props.entry?await put(base+"/diary/"+props.entry.id,body):await post(base+"/diary",body)
+     result=props.entry&&!saveCopy.value?await put(base+"/diary/"+props.entry.id,body):await post(base+"/diary",body)
    }else if(!confirm("放弃这份草稿？"))return
    try{await put(draft,null)}catch{toast("草稿未能清除","error")}
    closed=true;clearTimeout(timer)
    if(save)emit("saved",result.id);else emit("cancel")
- }catch(e){toast(errorMessage(e),"error")}finally{busy.value=false}
+ }catch(e:any){
+   if(save&&props.entry&&e.status===409)saveCopy.value=true
+   toast(errorMessage(e),"error")
+ }finally{busy.value=false}
 }
 </script>
 <template>
@@ -131,9 +141,10 @@ async function finish(save:boolean){
   <small role="status">{{status || "仅自己可见"}}</small>
   <div class="row" v-if="!task && ready">
    <button :disabled="busy" class="btn btn-ghost btn-sm" @click="finish(false)">取消</button>
-   <button :disabled="busy" class="btn btn-primary btn-sm" @click="finish(true)">保存日记</button>
+   <button :disabled="busy" class="btn btn-primary btn-sm" @click="finish(true)">{{saveCopy?"另存为新日记":"保存日记"}}</button>
   </div>
  </div>
+ <p v-if="saveCopy" role="status">草稿与当前日记版本不一致。另存会保留原日记。</p>
  <button v-if="!ready && status" class="btn btn-soft" @click="loadDraft">重新读取草稿</button>
  <fieldset class="writing" :disabled="busy||!!task||!ready">
   <input v-model="title" maxlength="100" placeholder="给这篇日记起个名字…" aria-label="标题">

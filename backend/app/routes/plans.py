@@ -70,7 +70,12 @@ class ReviewField(BaseModel):
     shared: bool = False
 
 
+class ReviewSubmission(BaseModel):
+    version: str
+
+
 class ReviewBody(BaseModel):
+    version: str | None = None
     template_id: str
     fields: list[ReviewField] = Field(default_factory=list)
 
@@ -750,6 +755,7 @@ def get_reviews(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN")
     plan = _get_plan(db, user, plan_id)
     return _review_payload(db, cipher, plan, user)
 
@@ -762,6 +768,7 @@ def save_review(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] != "ended":
         raise HTTPException(status_code=409, detail="计划结束后才可以填写复盘")
@@ -771,6 +778,8 @@ def save_review(
     existing = db.execute(
         "SELECT * FROM reviews WHERE plan_id = ? AND user_id = ?", (plan_id, user["id"])
     ).fetchone()
+    if body.version != (existing["updated_at"] if existing else None):
+        raise HTTPException(409, "复盘已在其他页面修改，请核对最新内容和分享设置后再保存")
     if existing and existing["template_id"] != body.template_id:
         raise HTTPException(status_code=409, detail="这份复盘已经选定模板，不能更换")
     ts = now_iso()
@@ -806,23 +815,28 @@ def save_review(
             (review_id, field.key, cipher.encrypt_json(value), 1 if field.shared else 0, ts),
         )
     evaluate_badges(db, user["space_id"])
+    result = _review_payload(db, cipher, plan, user)
     db.commit()
-    return _review_payload(db, cipher, plan, user)
+    return result
 
 
 @router.post("/{plan_id}/reviews/submit")
 def submit_review(
     plan_id: str,
+    body: ReviewSubmission,
     user: sqlite3.Row = Depends(get_current_user),
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
+    db.execute("BEGIN IMMEDIATE")
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] != "ended":
         raise HTTPException(status_code=409, detail="计划结束后才可以提交复盘")
     review = db.execute("SELECT * FROM reviews WHERE plan_id = ? AND user_id = ?", (plan_id, user["id"])).fetchone()
     if review is None:
         raise HTTPException(status_code=409, detail="请先选择模板并填写复盘")
+    if body.version != review["updated_at"]:
+        raise HTTPException(409, "复盘已在其他页面修改，请核对最新内容和分享设置后再提交")
     template = _review_template(db, review["template_id"])
     items = jloads(template["items"])
     values = {
@@ -838,5 +852,6 @@ def submit_review(
         (ts, ts, review["id"]),
     )
     evaluate_badges(db, user["space_id"])
+    result = _review_payload(db, cipher, plan, user)
     db.commit()
-    return _review_payload(db, cipher, plan, user)
+    return result

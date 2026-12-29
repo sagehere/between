@@ -32,6 +32,29 @@ try {
     (await b.request.post(base + "/api/diary", { data: { title: "测试", content: "只有本人能取回" } })).ok(),
   );
   const button = (p, name) => p.getByRole("button", { name, exact: true });
+  const draft = { title: "旧稿", content: "旧文字", extra: {} };
+  const entry = await (await a.request.post(base + "/api/diary", { data: draft })).json();
+  const diary = base + "/api/diary/" + entry.id;
+  const drafts = base + "/api/drafts/" + entry.id;
+  const data = { ...draft, version: entry.updated_at };
+  assert.ok((await a.request.put(drafts, { data })).ok());
+  assert.ok((await a.request.put(diary, { data: { ...data, content: "新版" } })).ok());
+  await a.goto(base + "/s/1/records?tab=diary");
+  await a.locator(".diary-list-item").click();
+  await button(a, "编辑").click();
+  await button(a, "另存为新日记").click();
+  await a.locator(".diary-read-card").getByText("旧文字").waitFor();
+  assert.equal((await (await a.request.get(diary)).json()).content, "新版");
+  // A failed read must not clear a legacy draft without a base version.
+  assert.ok((await a.request.put(drafts, { data: draft })).ok());
+  await a.goto(base + "/s/1/records?tab=diary");
+  await a.locator(".diary-list-item").filter({ hasText: "新版" }).click();
+  await a.route("**/drafts/" + entry.id, route => route.fulfill({ status: 503 }), { times: 1 });
+  await button(a, "编辑").click();
+  await button(a, "重新读取草稿").waitFor();
+  assert.equal(await button(a, "保存日记").count(), 0);
+  await button(a, "重新读取草稿").click();
+  await button(a, "另存为新日记").waitFor();
   await a.goto(base + "/s/1/settings");
   await a.locator("summary").filter({ hasText: "解散空间" }).click();
   await a.getByPlaceholder(space.name, { exact: true }).fill(space.name);

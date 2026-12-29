@@ -233,6 +233,44 @@ try {
   await bob.getByText("小月").first().waitFor();
   await shot(alice, "04-plan-three-members.png");
 
+  const apiPlan = planUrl.replace("/s/", "/api/spaces/");
+  for (const round of [1, 2]) {
+    for (const page of [alice, bob, carol]) {
+      const response = await page.request.post(apiPlan + "/confirmations", { data: { round, version: 1 } });
+      if (!response.ok()) throw new Error(await response.text());
+    }
+  }
+  for (const action of ["start", "end"]) {
+    const response = await alice.request.post(apiPlan + "/" + action);
+    if (!response.ok()) throw new Error(await response.text());
+  }
+  for (const page of [bob, carol]) {
+    await page.goto(planUrl);
+    await page.getByText("开始填写复盘").click();
+    for (const row of await page.locator(".scale-row").all()) await row.locator("button").first().click();
+    await page.locator(".share-toggle").first().click();
+    await page.getByText("提交我的复盘").click();
+    await page.getByText("保存分享修改").waitFor();
+  }
+  await alice.reload();
+  const names = alice.locator(".shared-label strong");
+  for (const name of ["阿川", "小岚"]) await names.filter({hasText:name}).waitFor();
+  const stale = await bob.context().newPage();
+  await stale.goto(planUrl);
+  await stale.locator(".review-field textarea").first().fill("只保留在本页");
+  await bob.locator(".share-toggle").first().click();
+  await bob.getByText("保存分享修改").click();
+  await bob.getByText("已保存，分享设置立即生效。").waitFor();
+  await stale.getByText("保存分享修改").click();
+  await stale.locator(".review-error").filter({hasText:"其他页面"}).waitFor();
+  if (await stale.locator(".share-toggle input").first().isChecked() ||
+      !(await stale.getByLabel("冲突前的回答").inputValue()).includes("只保留在本页"))
+    throw new Error("review conflict did not preserve answers and refresh sharing");
+  await stale.close();
+  await alice.reload();
+  await names.filter({hasText:"小岚"}).waitFor();
+  if (await names.count() !== 1) throw new Error("withdrawn answer returned");
+
   // The guide page is usable without AI; it shows the exact target text before sending.
   await alice.goto(`${base}/s/${spaceId}/guides`, { waitUntil: "networkidle" });
   await alice.getByRole("button", { name: "生成新指导" }).click();
@@ -288,6 +326,7 @@ try {
   for (const name of ["插入正文", "保存日记", "分享整篇"]) {
     await alice.getByRole("button", { name, exact: true }).click();
   }
+  await alice.locator(".preview-modal").getByText(/推送到外部平台/).waitFor();
   await alice.locator(".preview-modal input[type=checkbox]").first().check();
   await alice.getByRole("button", { name: "确认分享" }).click();
   await alice.locator(".diary-shared-section > summary").click();
