@@ -67,13 +67,6 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def new_invite_code() -> str:
-    # Human-readable, high-entropy invite code, e.g. MOON-7K2Q-WX9P
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    chunk = lambda: "".join(secrets.choice(alphabet) for _ in range(4))
-    return f"MOON-{chunk()}-{chunk()}"
-
-
 def session_expiry(days: int) -> str:
     return to_iso(now_utc() + timedelta(days=days))
 

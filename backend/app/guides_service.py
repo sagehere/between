@@ -5,21 +5,14 @@ import sqlite3
 from datetime import timedelta
 from typing import Any
 
-from . import ai
+from fastapi import HTTPException
+
+from . import ai, ai_quota
 from .crypto import Cipher
 from .library import get_visible_creative, get_visible_topic
 from .services import jloads
 from .utc import now_iso, now_utc, to_iso
 
-SECTION_KEYS = (
-    "preparation",
-    "conversation",
-    "scripts",
-    "steps",
-    "stop_signals",
-    "aftercare",
-    "risks",
-)
 RISK_TERMS = (
     "窒息", "掐脖", "颈部压迫", "呼吸限制", "悬吊", "吊起", "出血", "割伤",
     "药品", "用药", "药物", "催情", "电击", "烫伤", "烧灼",
@@ -164,9 +157,11 @@ def generate(
     if len(notes) > 1500:
         raise ValueError("补充说明请控制在 1500 字以内")
     target, risky, row = _target_text(db, user, target_kind, target_id)
+    if ai_quota.quotas(db, settings.timezone, user["id"])[0]["daily_limit"] == 0:
+        raise HTTPException(429, "管理员已停用此账号的 AI 功能")
     cutoff = to_iso(now_utc() - timedelta(days=1))
     recent = db.execute(
-        "SELECT COUNT(*) AS n FROM play_guides WHERE created_by = ? AND created_at >= ?",
+        "SELECT COUNT(*) AS n FROM ai_usage_logs WHERE user_id = ? AND kind = 'play_guide' AND created_at >= ?",
         (user["id"], cutoff),
     ).fetchone()["n"]
     if recent >= 30:

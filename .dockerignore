@@ -13,6 +13,8 @@ secrets
 .deps-probe
 .pnpm-store
 .venv
+pytest-cache-files-*
+*.zip
 **/__pycache__
 **/*.pyc
 backend/tests

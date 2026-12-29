@@ -87,36 +87,32 @@ def get_ai_settings(
     return settings.with_changes(**config)
 
 
-def _session_account(request: Request) -> dict | None:
+def _session_account(request: Request, db: sqlite3.Connection) -> dict | None:
     settings: Settings = request.app.state.settings
     token = request.cookies.get(settings.cookie_name)
     if not token:
         return None
-    conn = connect(settings.db_path)
-    try:
-        row = conn.execute(
-            """
-            SELECT s.token_hash, s.expires_at, u.id, u.username, u.display_name,
-                   u.is_admin, u.created_at, u.status, u.purge_at
-            FROM sessions s JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = ?
-            """,
-            (hash_token(token),),
-        ).fetchone()
-        if row is None:
-            return None
-        if row["expires_at"] <= now_iso():
-            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (row["token_hash"],))
-            conn.commit()
-            return None
-        return dict(row)
-    finally:
-        conn.close()
+    row = db.execute(
+        """
+        SELECT s.token_hash, s.expires_at, u.id, u.username, u.display_name,
+               u.is_admin, u.created_at, u.status, u.purge_at
+        FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ?
+        """,
+        (hash_token(token),),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["expires_at"] <= now_iso():
+        db.execute("DELETE FROM sessions WHERE token_hash = ?", (row["token_hash"],))
+        db.commit()
+        return None
+    return dict(row)
 
 
-def get_restricted_account(request: Request) -> dict:
+def get_restricted_account(request: Request, db: sqlite3.Connection = Depends(get_db)) -> dict:
     """The account behind the session. This never implies a space role."""
-    user = _session_account(request)
+    user = _session_account(request, db)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="请先登录")
     if user["purge_at"] and user["purge_at"] <= now_iso():
@@ -125,50 +121,48 @@ def get_restricted_account(request: Request) -> dict:
     return user
 
 
-def get_current_account(request: Request) -> dict:
-    user = get_restricted_account(request)
+def get_current_account(user: dict = Depends(get_restricted_account)) -> dict:
     if user["status"] != "active":
         raise HTTPException(403, "账号正在注销，仅允许导出或撤销注销")
     return user
 
 
-def get_current_user(request: Request) -> dict:
+def get_current_user(
+    request: Request,
+    user: dict = Depends(get_current_account),
+    db: sqlite3.Connection = Depends(get_db),
+) -> dict:
     """Resolve the account *and* its active membership in the URL's space.
 
     The space is always taken from the routed path; no client header, stale
     session field or object ID is trusted as authorisation.
     """
-    user = get_current_account(request)
     raw_space_id = request.path_params.get("space_id")
-    conn = connect(request.app.state.settings.db_path)
-    try:
-        if raw_space_id is not None:
-            try:
-                space_id = int(raw_space_id)
-            except (TypeError, ValueError):
-                raise HTTPException(status_code=404, detail="空间不存在")
-            membership = active_membership(conn, space_id, int(user["id"]))
-        else:
-            # Deprecated unscoped routes remain for older clients. They are
-            # only safe when the account has exactly one active space.
-            rows = conn.execute(
-                """
-                SELECT space_id FROM space_memberships
-                WHERE user_id = ? AND left_at IS NULL AND space_id IN (SELECT id FROM spaces WHERE status='active') ORDER BY space_id
-                """,
-                (user["id"],),
-            ).fetchall()
-            if len(rows) > 1:
-                raise HTTPException(
-                    status_code=409,
-                    detail="你已加入多个空间，请使用带空间编号的页面或接口",
-                )
-            if not rows:
-                raise HTTPException(status_code=404, detail="你还没有加入任何空间")
-            space_id = int(rows[0]["space_id"])
-            membership = active_membership(conn, space_id, int(user["id"]))
-    finally:
-        conn.close()
+    if raw_space_id is not None:
+        try:
+            space_id = int(raw_space_id)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=404, detail="空间不存在")
+        membership = active_membership(db, space_id, int(user["id"]))
+    else:
+        # Deprecated unscoped routes remain for older clients. They are
+        # only safe when the account has exactly one active space.
+        rows = db.execute(
+            """
+            SELECT space_id FROM space_memberships
+            WHERE user_id = ? AND left_at IS NULL AND space_id IN (SELECT id FROM spaces WHERE status='active') ORDER BY space_id
+            """,
+            (user["id"],),
+        ).fetchall()
+        if len(rows) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail="你已加入多个空间，请使用带空间编号的页面或接口",
+            )
+        if not rows:
+            raise HTTPException(status_code=404, detail="你还没有加入任何空间")
+        space_id = int(rows[0]["space_id"])
+        membership = active_membership(db, space_id, int(user["id"]))
     if membership is None:
         raise HTTPException(status_code=404, detail="空间不存在或你已不是成员")
     user = dict(user)
@@ -208,16 +202,3 @@ def space_members(db: sqlite3.Connection, space_id: int) -> list[sqlite3.Row]:
             (space_id,),
         ).fetchall()
     )
-
-
-def partner_of(db: sqlite3.Connection, user: dict) -> sqlite3.Row | None:
-    """Legacy helper for two-person screens. Multi-person code uses members_of."""
-    return db.execute(
-        """
-        SELECT u.id, u.display_name, m.role, m.joined_at
-        FROM space_memberships m JOIN users u ON u.id = m.user_id
-        WHERE m.space_id = ? AND m.left_at IS NULL AND m.user_id != ?
-        ORDER BY u.id LIMIT 1
-        """,
-        (user["space_id"], user["id"]),
-    ).fetchone()

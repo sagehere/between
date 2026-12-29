@@ -1,16 +1,17 @@
 import base64
 import io
 import re
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
-from .. import ai
+from .. import ai, ai_quota
 from ..deps import get_db, get_cipher, get_current_user, get_ai_settings
 from ..push_service import enqueue_event
-from ..utc import now_iso
+from ..utc import now_iso, now_utc, to_iso
 
 router = APIRouter()
 User, DB, Key = Depends(get_current_user), Depends(get_db), Depends(get_cipher)
@@ -54,20 +55,24 @@ def shared_html(html, ids):
     return re.sub(r"<img\b[^>]*>", keep, html, flags=re.I)
 
 
-def collect_photos(db, user, cipher):
+def collect_photos(db, user, cipher, *, all_users=False):
     # Keep every active copy independent, including other drafts and shares.
-    args = (user["space_id"],user["id"])
+    sid = user["space_id"]
+    uid = None if all_users else user["id"]
     used = set()
-    for row in db.execute("""
-        SELECT extra_enc FROM diary_entries WHERE space_id=? AND user_id=?
-        UNION ALL SELECT extra_enc FROM shared_snapshots WHERE space_id=? AND author_id=? AND revoked_at IS NULL
-        UNION ALL SELECT data FROM diary_drafts WHERE space_id=? AND owner=?""",args*3):
-        if row[0]:
-            value = cipher.decrypt_json(row[0])
-            used.update(p["id"] for p in value.get("extra",value).get("photos",[]))
+    for sql in (
+        "SELECT extra_enc FROM diary_entries WHERE space_id=? AND (? IS NULL OR user_id=?)",
+        "SELECT extra_enc FROM shared_snapshots WHERE space_id=? AND revoked_at IS NULL AND (? IS NULL OR author_id=?)",
+        "SELECT data FROM diary_drafts WHERE space_id=? AND (? IS NULL OR owner=?)",
+    ):
+        for row in db.execute(sql, (sid, uid, uid)):
+            if row[0]:
+                value = cipher.decrypt_json(row[0])
+                used.update(p["id"] for p in value.get("extra", value).get("photos", []))
     unused = [(r[0],) for r in db.execute(
-        "SELECT id FROM photos WHERE space_id=? AND owner=? AND attached=1",args) if r[0] not in used]
-    db.executemany("DELETE FROM photos WHERE id=?",unused)
+        "SELECT id FROM photos WHERE space_id=? AND attached=1 AND (? IS NULL OR owner=?)",
+        (sid, uid, uid)) if r[0] not in used]
+    db.executemany("DELETE FROM photos WHERE id=?", unused)
 
 
 def snapshot(db, user, sid):
@@ -211,13 +216,27 @@ class Writing(BaseModel):
     confirmed: Literal[True]
 
 
-def generate(settings, instruction, text):
+def generate(db, settings, user, kind, instruction, text):
+    quota = ai_quota.quotas(db, settings.timezone, user["id"])[0]
+    if quota["daily_limit"] == 0:
+        raise HTTPException(429, "管理员已停用此账号的 AI 功能")
+    cutoff = to_iso(now_utc() - timedelta(days=1))
+    recent = db.execute(
+        "SELECT COUNT(*) FROM ai_usage_logs WHERE user_id=? AND kind IN ('diary_writing','moment_generate') AND created_at>=?",
+        (user["id"], cutoff),
+    ).fetchone()[0]
+    if recent >= 30:
+        raise HTTPException(429, "今天 AI 写作与起草次数已用完，请明天再试")
+    sent_chars = len(instruction) + len(text)
     try:
-        return ai.chat_completion(settings,[{"role":"system","content":instruction},{"role":"user","content":text}], max_tokens=4096)
+        result = ai.chat_completion(settings, [{"role": "system", "content": instruction}, {"role": "user", "content": text}], max_tokens=4096)
     except ai.AIUnavailable as exc:
-        raise HTTPException(503,"AI 暂不可用，仍可手动编辑") from exc
+        ai.log_ai_usage(db, user, kind, [], sent_chars, "error", exc.message)
+        raise HTTPException(503, "AI 暂不可用，仍可手动编辑") from exc
+    ai.log_ai_usage(db, user, kind, [], sent_chars, "ok")
+    return result
 
 
 @router.post("/diary-writing")
-def writing(body: Writing, user=User, settings=Depends(get_ai_settings)):
-    return {"text": generate(settings, f"请对用户提供的日记进行{body.action}，仅输出结果。续写只输出新增部分。",body.text)}
+def writing(body: Writing, user=User, db=DB, settings=Depends(get_ai_settings)):
+    return {"text": generate(db, settings, user, "diary_writing", f"请对用户提供的日记进行{body.action}，仅输出结果。续写只输出新增部分。", body.text)}

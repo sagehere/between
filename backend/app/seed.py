@@ -350,10 +350,3 @@ def seed_all(conn: sqlite3.Connection, *, force_refresh: bool = False) -> None:
 
     _set_content_version(conn, str(CONTENT_SEED_VERSION))
     conn.commit()
-
-
-def builtin_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    return {
-        table: conn.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE is_builtin = 1").fetchone()["n"]
-        for table in ("lessons", "topics", "creatives", "review_templates")
-    }

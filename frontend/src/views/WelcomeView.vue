@@ -8,17 +8,15 @@ import Icon from "../components/Icon.vue";
 
 const router = useRouter();
 const route = useRoute();
-const mode = ref<"login" | "setup" | "join">("login");
+const mode = ref<"login" | "setup">("login");
 const submitting = ref(false);
 const error = ref("");
 const showPassword = ref(false);
 const initialized = computed(() => !!store.authStatus?.initialized);
-const spaceFull = computed(() => !!store.authStatus?.space_full);
 const form = reactive({
   username: "",
   password: "",
   display_name: "",
-  invite_code: "",
   setup_token: "",
   space_name: "",
 });
@@ -44,12 +42,8 @@ async function submit() {
     error.value = "请填写用户名和密码";
     return;
   }
-  if (mode.value !== "login" && !form.display_name.trim()) {
+  if (mode.value === "setup" && !form.display_name.trim()) {
     error.value = "请填写一个昵称";
-    return;
-  }
-  if (mode.value === "join" && !form.invite_code.trim()) {
-    error.value = "请填写伴侣给你的邀请码";
     return;
   }
   submitting.value = true;
@@ -57,7 +51,7 @@ async function submit() {
     let data: any;
     if (mode.value === "login") {
       data = await post("/api/auth/login", { username: form.username.trim(), password: form.password });
-    } else if (mode.value === "setup") {
+    } else {
       data = await post("/api/auth/setup", {
         setup_token: form.setup_token.trim(),
         username: form.username.trim(),
@@ -65,20 +59,11 @@ async function submit() {
         display_name: form.display_name.trim(),
         space_name: form.space_name.trim() || undefined,
       });
-    } else {
-      data = await post("/api/auth/join", {
-        username: form.username.trim(),
-        password: form.password,
-        display_name: form.display_name.trim(),
-        invite_code: form.invite_code.trim(),
-      });
     }
     setSession(data);
     await refreshAuthStatus();
     if (mode.value === "setup") {
       toast("第一个空间已创建。可以在空间管理中邀请成员或再建一个空间。", "success", 5000);
-    } else if (mode.value === "join") {
-      toast("欢迎回家。", "success");
     }
     const firstSpace = Array.isArray(data.spaces) ? data.spaces[0] : data.space;
     const fallback = firstSpace ? `/s/${firstSpace.id}/home` : "/account";
@@ -127,14 +112,12 @@ async function submit() {
         </template>
         <template v-else>
           <p class="eyebrow">欢迎回来</p>
-          <h2 class="auth-title">{{ mode === "login" ? "回到属于你们的夜色里" : "用邀请码加入小空间" }}</h2>
-          <p class="auth-lead">
-            {{ mode === "login" ? "账号彼此独立，你的日记、偏好和未分享的复盘始终只属于你自己。" : "使用空间邀请链接加入。加入前会说明你能看到什么。" }}
-          </p>
+          <h2 class="auth-title">回到属于你们的夜色里</h2>
+          <p class="auth-lead">账号彼此独立，你的日记、偏好和未分享的复盘始终只属于你自己。</p>
         </template>
 
         <form class="auth-form" @submit.prevent="submit">
-          <template v-if="mode !== 'login'">
+          <template v-if="mode === 'setup'">
             <label class="field">
               <span class="label">你的昵称</span>
               <input v-model="form.display_name" type="text" maxlength="24" placeholder="例如：小月" autocomplete="nickname" />
@@ -159,12 +142,6 @@ async function submit() {
               </button>
             </span>
           </label>
-          <template v-if="mode === 'join'">
-            <label class="field">
-              <span class="label">邀请码</span>
-              <input v-model="form.invite_code" type="text" placeholder="MOON-XXXX-XXXX" autocomplete="off" autocapitalize="characters" />
-            </label>
-          </template>
           <template v-if="mode === 'setup'">
             <label v-if="store.authStatus?.requires_setup_token" class="field">
               <span class="label">初始化口令</span>
@@ -181,7 +158,7 @@ async function submit() {
 
           <button type="submit" class="btn btn-primary btn-lg btn-block" :disabled="submitting">
             <span v-if="submitting" class="spinner"></span>
-            {{ submitting ? "请稍候…" : mode === "login" ? "进入空间" : mode === "setup" ? "创建我们的私密空间" : "加入小空间" }}
+            {{ submitting ? "请稍候…" : mode === "login" ? "进入空间" : "创建我们的私密空间" }}
           </button>
         </form>
 
@@ -358,16 +335,6 @@ async function submit() {
   font-size: 12.8px;
   color: var(--muted);
   line-height: 1.8;
-}
-.tabs-note {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 7px 10px;
-  color: var(--faint);
-  font-size: 11.5px;
 }
 .auth-form {
   display: flex;

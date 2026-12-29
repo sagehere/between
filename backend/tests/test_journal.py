@@ -163,3 +163,45 @@ def test_inbox_read_scope_and_removed_content(couple):
     assert a.delete(f"/api/snapshots/{sid}").is_success
     assert a.get(inbox).json()["unread"] == 0
     assert not any("snapshot=" in i["path"] for i in b.get(inbox).json()["items"])
+
+
+def test_diary_update_and_space_reset_collect_orphan_photos(env, couple):
+    a = couple["a"]
+    sid = a.get("/api/auth/me").json()["spaces"][0]["id"]
+    buf = io.BytesIO()
+    Image.new("RGB", (24, 24), "navy").save(buf, "PNG")
+    encoded = base64.b64encode(buf.getvalue()).decode()
+    p1 = a.post("/api/photos", json={"data": encoded}).json()["id"]
+    p2 = a.post("/api/photos", json={"data": encoded}).json()["id"]
+    entry = a.post("/api/diary", json={
+        "title": "图集", "content": "内容",
+        "extra": {"photos": [{"id": p1, "caption": ""}, {"id": p2, "caption": ""}]},
+    }).json()
+    # Removing p2 in PUT /diary/{id} deletes the orphaned photo immediately.
+    updated = a.put(f"/api/diary/{entry['id']}", json={
+        "title": "图集", "content": "内容", "version": entry["updated_at"],
+        "extra": {"photos": [{"id": p1, "caption": ""}]},
+    })
+    assert updated.status_code == 200
+    assert a.get(f"/api/photos/{p2}").status_code == 404
+    # Share p1, delete diary, then reset shared diaries: p1 must be cleaned up too.
+    assert a.post(f"/api/diary/{entry['id']}/share", json={
+        "mode": "excerpt", "text": "内容", "photos": [p1], "version": updated.json()["updated_at"],
+    }).status_code == 200
+    assert a.delete(f"/api/diary/{entry['id']}").status_code == 200
+    with env.raw_db() as db:
+        assert db.execute("SELECT COUNT(*) FROM photos WHERE id=?", (p1,)).fetchone()[0] == 1
+    assert a.post(f"/api/spaces/{sid}/reset", json={"categories": ["diary"]}).status_code == 200
+    with env.raw_db() as db:
+        assert db.execute("SELECT COUNT(*) FROM photos WHERE id=?", (p1,)).fetchone()[0] == 0
+
+
+def test_writing_and_moments_respect_disabled_quota(couple, monkeypatch):
+    a, b = couple["a"], couple["b"]
+    bob_id = couple["bob"]["id"]
+    monkeypatch.setattr(ai, "chat_completion", lambda settings, messages, *, max_tokens: "标题\n正文")
+    assert a.put(f"/api/admin/ai-quotas/{bob_id}", json={"daily_limit": 0}).status_code == 200
+    assert b.post("/api/diary-writing", json={"action": "润色", "text": "测试", "confirmed": True}).status_code == 429
+    assert b.post("/api/moments/generate", json={
+        "moment": {"title": "", "day": "2026-01-01"}, "mode": "手动输入", "notes": "测试", "selected": [],
+    }).status_code == 429

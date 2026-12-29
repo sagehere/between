@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import sqlite3
 
-from .services import jloads
-
 
 def visible_topic_rows(db: sqlite3.Connection, space_id: int) -> list[sqlite3.Row]:
     return list(
@@ -67,7 +65,3 @@ def get_visible_creative(
         """,
         (space_id, creative_id, space_id),
     ).fetchone()
-
-
-def topic_ids_for_creative(row: sqlite3.Row) -> list[str]:
-    return [str(value) for value in jloads(row["topic_ids"], [])]

@@ -9,7 +9,7 @@ from ..crypto import Cipher
 from ..deps import get_cipher, get_current_user, get_db
 from ..library import get_visible_topic, visible_topic_rows
 from ..matching import CHOICE_LABELS, CHOICES, compute_matches
-from ..services import jloads
+from ..services import jloads, members_of
 from ..utc import now_iso
 
 router = APIRouter(tags=["preferences"])
@@ -137,10 +137,7 @@ def matches(
     db: sqlite3.Connection = Depends(get_db),
     cipher: Cipher = Depends(get_cipher),
 ) -> dict:
-    partner_count = db.execute(
-        "SELECT COUNT(*) AS n FROM space_memberships WHERE space_id = ? AND left_at IS NULL AND user_id != ?",
-        (user["space_id"], user["id"]),
-    ).fetchone()["n"]
+    partner_count = sum(1 for m in members_of(db, user["space_id"]) if m["id"] != user["id"])
     items = compute_matches(db, cipher, user["space_id"])
     return {
         "items": items,
@@ -189,9 +186,9 @@ def exploration_map(
         SELECT p.topic_id, rv.value_enc FROM reviews r
         JOIN plans p ON p.id = r.plan_id
         JOIN review_values rv ON rv.review_id = r.id
-        WHERE r.user_id = ? AND rv.field_key = 'will_again' AND p.topic_id IS NOT NULL AND p.lifecycle = 'ended'
+        WHERE r.user_id = ? AND p.space_id = ? AND rv.field_key = 'will_again' AND p.topic_id IS NOT NULL AND p.lifecycle = 'ended'
         """,
-        (uid,),
+        (uid, user["space_id"]),
     ).fetchall()
     for row in rows:
         try:

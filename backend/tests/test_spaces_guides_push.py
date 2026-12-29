@@ -759,3 +759,64 @@ def test_plan_reminder_rechecks_participants(env):
     db.commit()
     assert dispatch_pending(db, settings, cipher)["cancelled"] == 1
     db.close()
+
+
+def test_plan_readd_participant_and_invalid_roster_cannot_resume(env):
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    alice, bob = couple["alice"], couple["bob"]
+    sid = _sid(a)
+    c, carol = _add_third(env, a, sid)
+    body = {
+        "title": "三人重加与角色校验", "description": "", "topic_id": None, "scheduled_at": None,
+        "activities": [], "boundaries": "安全词", "checklist": [],
+        "roles": {str(alice["id"]): "lead", str(bob["id"]): "follow", str(carol["id"]): "follow"},
+        "participant_ids": [alice["id"], bob["id"], carol["id"]],
+    }
+    plan = a.post(f"/api/spaces/{sid}/plans", json=body).json()
+    pid = plan["id"]
+    # Remove Carol in v2, then add Carol back in v3 (must upsert instead of 500).
+    v2 = a.put(f"/api/spaces/{sid}/plans/{pid}", json={
+        **body, "version": 1, "participant_ids": [alice["id"], bob["id"]],
+        "roles": {str(alice["id"]): "lead", str(bob["id"]): "follow"},
+    })
+    assert v2.status_code == 200 and v2.json()["version"] == 2
+    v3 = a.put(f"/api/spaces/{sid}/plans/{pid}", json={**body, "version": 2})
+    assert v3.status_code == 200 and v3.json()["version"] == 3
+    assert [h["version"] for h in c.get(f"/api/spaces/{sid}/plans/{pid}").json()["history"]] == [3]
+    # Transfer ownership and have Alice (the lead) leave: remaining followers cannot resume without re-assigning roles.
+    assert a.post(f"/api/spaces/{sid}/transfer", json={"user_id": bob["id"]}).status_code == 200
+    assert a.post(f"/api/spaces/{sid}/leave", json={"mode": "save"}).status_code == 200
+    paused = b.get(f"/api/spaces/{sid}/plans/{pid}").json()
+    assert paused["state"] == "paused" and paused["can"]["resume"] is False
+    assert b.post(f"/api/spaces/{sid}/plans/{pid}/resume").status_code == 409
+    # Two-person plan reduced to 1 member also cannot resume.
+    two = create_plan(b, bob["id"], carol["id"])
+    assert c.post(f"/api/spaces/{sid}/leave", json={"mode": "save"}).status_code == 200
+    assert b.post(f"/api/spaces/{sid}/plans/{two['id']}/resume").status_code == 409
+
+
+def test_guide_limit_counts_deleted_and_respects_disabled_quota():
+    def ok(_):
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(_guide_payload(), ensure_ascii=False)}}]})
+
+    env, _ = make_ai_env(ok)
+    couple = setup_couple(env)
+    a, b = couple["a"], couple["b"]
+    sid = _sid(a)
+    bob_id = couple["bob"]["id"]
+    assert a.put(f"/api/admin/ai-quotas/{bob_id}", json={"daily_limit": 0}).status_code == 200
+    assert b.post(f"/api/spaces/{sid}/guides", json={"target_kind": "topic", "target_id": "t001"}).status_code == 429
+    assert a.delete(f"/api/admin/ai-quotas/{bob_id}").status_code == 200
+    created = b.post(f"/api/spaces/{sid}/guides", json={"target_kind": "topic", "target_id": "t001"})
+    assert created.status_code == 200
+    assert b.delete(f"/api/spaces/{sid}/guides/{created.json()['id']}").status_code == 200
+    # Even with 0 stored guides, 30 logged play_guide attempts in 24h enforce the daily cap.
+    from app.utc import now_iso
+    with env.raw_db() as db:
+        db.executemany(
+            "INSERT INTO ai_usage_logs(user_id,space_id,kind,used_categories,sent_chars,status,detail,created_at) VALUES (?,?,?,?,?,?,?,?)",
+            [(bob_id, sid, "play_guide", "[]", 10, "ok", "", now_iso()) for _ in range(29)],
+        )
+        db.commit()
+    assert b.post(f"/api/spaces/{sid}/guides", json={"target_kind": "topic", "target_id": "t001"}).status_code == 422

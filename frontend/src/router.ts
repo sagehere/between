@@ -68,6 +68,7 @@ router.beforeEach(async (to) => {
     const id = Number(to.params.spaceId);
     if (!Number.isInteger(id) || id < 1) return "/account";
     if (!(await ensureSpace(id))) return "/account";
+    if (to.meta.owner === true && !store.space?.is_owner) return `/s/${id}/home`;
   }
   return true;
 });

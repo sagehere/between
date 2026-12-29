@@ -17,7 +17,9 @@ backups/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+pytest-cache-files-*/
 .venv*/
+*.zip
 
 # frontend
 frontend/node_modules/

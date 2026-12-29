@@ -22,16 +22,6 @@ KIND_TABLE = {
 }
 CANDIDATE_KIND = {"lesson": "lessons", "creative": "creatives", "topic": "topics", "template": "templates"}
 ID_PREFIX = {"lessons": "L", "topics": "T", "creatives": "C", "templates": "R"}
-LESSON_CATEGORIES = [
-    "入门认知",
-    "信任与沟通",
-    "角色探索",
-    "心理与情绪",
-    "氛围与仪式感",
-    "用品知识",
-    "安全教育",
-    "结束关怀",
-]
 
 
 class ContentError(ValueError):

@@ -15,6 +15,7 @@ from ..deps import (
 )
 from ..crypto import Cipher
 from .. import lifecycle, cleanup
+from . import journal
 from .privacy import lock, verify
 from ..spaces_service import (
     MAX_CAPACITY,
@@ -51,6 +52,7 @@ def reset_space(body: ResetBody, user=Depends(require_space_owner), db=Depends(g
             db.execute("DELETE FROM inbox WHERE space_id=? AND resource_type='record'", (sid,))
             db.execute("""UPDATE notification_outbox SET status='cancelled', title_enc='', last_error='分享已撤回'
                           WHERE space_id=? AND resource_type='record' AND status IN ('pending','sending')""", (sid,))
+            journal.collect_photos(db, user, cipher, all_users=True)
         if "guides" in body.categories:
             db.execute("UPDATE play_guides SET shared_at=NULL WHERE space_id=? AND shared_at IS NOT NULL", (sid,))
         if "moments" in body.categories:
@@ -175,6 +177,7 @@ def update_space(
     db: sqlite3.Connection = Depends(get_db),
 ) -> dict:
     space_id = int(user["space_id"])
+    db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM spaces WHERE id = ?", (space_id,)).fetchone()
     name = _clean_name(body.name) if body.name is not None else row["name"]
     capacity = row["max_members"]

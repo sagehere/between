@@ -18,7 +18,7 @@ from ..content_admin import (
     normalize_content,
     update_content,
 )
-from ..deps import get_current_user, get_db, require_space_owner
+from ..deps import get_db, require_space_owner
 from ..services import serialize_creative, serialize_topic
 from ..utc import now_iso
 

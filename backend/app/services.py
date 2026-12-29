@@ -9,7 +9,6 @@ from .crypto import Cipher
 from .utc import now_iso
 
 ROLE_LABELS = {"lead": "主导方", "follow": "配合方", "co": "共同策划"}
-VALID_ROLE_COMBOS = {frozenset({"lead", "follow"}), frozenset({"co"})}
 
 STATE_LABELS = {
     "negotiating": "等待双方确认",
@@ -49,7 +48,7 @@ def jloads(value: str | None, fallback: Any = None) -> Any:
         return fallback if fallback is not None else []
 
 
-def serialize_topic(row: sqlite3.Row, include_lesson_detail: bool = False) -> dict:
+def serialize_topic(row: sqlite3.Row) -> dict:
     return {
         "id": row["id"],
         "title": row["title"],
@@ -140,10 +139,6 @@ def members_of(db: sqlite3.Connection, space_id: int) -> list[sqlite3.Row]:
             (space_id,),
         ).fetchall()
     )
-
-
-def member_ids(db: sqlite3.Connection, space_id: int) -> list[int]:
-    return [row["id"] for row in members_of(db, space_id)]
 
 
 def get_roles(db: sqlite3.Connection, plan_id: str) -> dict[int, str]:
@@ -366,16 +361,19 @@ def serialize_plan_detail(db: sqlite3.Connection, cipher: Cipher, plan: sqlite3.
     # Permissions and available actions for this viewer, so the UI can follow
     # server-enforced rules without guessing.
     state = data["state"]
-    member_count = len(active_participants(db, plan["id"]))
+    participant_ids = [m["id"] for m in active_participants(db, plan["id"])]
+    member_count = len(participant_ids)
+    roster_ok = member_count >= 2 and role_combo_valid(get_roles(db, plan["id"]), participant_ids)
+    rounds = get_current_confirmations(db, plan["id"], plan["version"])
     data["can"] = {
         "edit": plan["lifecycle"] in ("active", "paused") and not plan["started_at"],
-        "confirm_agree": plan["lifecycle"] == "active" and not plan["started_at"] and user_id not in get_current_confirmations(db, plan["id"], plan["version"])[1],
-        "confirm_ready": state == "agreed" and user_id not in get_current_confirmations(db, plan["id"], plan["version"])[2],
-        "withdraw_agree": plan["lifecycle"] == "active" and not plan["started_at"] and user_id in get_current_confirmations(db, plan["id"], plan["version"])[1],
-        "withdraw_ready": plan["lifecycle"] == "active" and not plan["started_at"] and user_id in get_current_confirmations(db, plan["id"], plan["version"])[2],
+        "confirm_agree": plan["lifecycle"] == "active" and not plan["started_at"] and roster_ok and user_id not in rounds[1],
+        "confirm_ready": state == "agreed" and roster_ok and user_id not in rounds[2],
+        "withdraw_agree": plan["lifecycle"] == "active" and not plan["started_at"] and user_id in rounds[1],
+        "withdraw_ready": plan["lifecycle"] == "active" and not plan["started_at"] and user_id in rounds[2],
         "start": state == "ready",
         "pause": plan["lifecycle"] == "active",
-        "resume": plan["lifecycle"] == "paused",
+        "resume": plan["lifecycle"] == "paused" and roster_ok,
         "cancel": plan["lifecycle"] in ("active", "paused"),
         "end": state == "in_progress",
         "review": plan["lifecycle"] == "ended",

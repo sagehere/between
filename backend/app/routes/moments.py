@@ -139,7 +139,7 @@ def suggest(body: Prompt,user=User,db=DB,cipher=Key,settings=Depends(get_ai_sett
     if not set(ids)<=available.keys() or (not ids and (body.mode!="手动输入" or not body.notes.strip())):
         raise HTTPException(422,"请填写经历或选择有授权的素材")
     text = "\n".join(available[i] for i in ids) if ids else body.notes
-    answer = generate(settings,"请根据以下资料选出一个最值得纪念的时刻。第一行只写标题，后面写纪念文案。不要编造事实。",text)
+    answer = generate(db, settings, user, "moment_generate", "请根据以下资料选出一个最值得纪念的时刻。第一行只写标题，后面写纪念文案。不要编造事实。", text)
     current = context(body.moment,db,user,cipher)[2]
     if any(current.get(k)!=available[k] for k in ids):
         raise HTTPException(409,"资料已变更")

@@ -12,8 +12,6 @@ const inviteCode = ref("");
 const busy = ref(false);
 const push = ref<any>(null);
 const quiet = reactive({ quiet_enabled: false, quiet_start: "22:00", quiet_end: "08:00" });
-const creating = ref(false);
-const joining = ref(false);
 
 async function loadPush() {
   try {

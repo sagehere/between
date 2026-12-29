@@ -151,6 +151,7 @@ def update_diary(
         (cipher.encrypt_text(title), cipher.encrypt_text(content), ts,
          cipher.encrypt_json(journal.checked(body.extra,db,user)) if body.extra else None, entry_id),
     )
+    journal.collect_photos(db, user, cipher)
     db.commit()
     row = db.execute("SELECT * FROM diary_entries WHERE id = ?", (entry_id,)).fetchone()
     return _entry_payload(cipher, row)

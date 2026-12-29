@@ -32,7 +32,7 @@ const form = reactive({
   scheduled_local: "",
   boundaries: "",
   checklistText: "",
-  activities: [] as string[],
+  activities: [] as { creative_id?: string | null; title: string }[],
   participantIds: [] as number[],
   roleMode: "co",
   leadId: 0,
@@ -51,9 +51,6 @@ const filteredCreatives = computed<any[]>(() => {
     return hay.includes(needle);
   });
 });
-const selectedActivities = computed<any[]>(() =>
-  form.activities.map((id) => creatives.value.find((c: any) => c.id === id)).filter(Boolean),
-);
 
 function fillFromPlan(plan: any) {
   form.title = plan.title || "";
@@ -62,8 +59,9 @@ function fillFromPlan(plan: any) {
   form.scheduled_local = toLocalInput(plan.scheduled_at);
   form.boundaries = plan.boundaries || "";
   form.checklistText = (plan.checklist || []).join("\n");
-  form.activities = (plan.activities || []).map((a: any) => a.creative_id).filter((id: any) => typeof id === "string");
-  const myRole = plan.my_role;
+  form.activities = (plan.activities || [])
+    .filter((a: any) => a && (a.creative_id || a.title))
+    .map((a: any) => ({ creative_id: a.creative_id || null, title: a.title || "" }));
   form.participantIds = (plan.participants || []).map((p: any) => p.id);
   const leader = (plan.participants || []).find((p: any) => p.role === "lead");
   form.roleMode = leader ? "lead" : "co";
@@ -78,10 +76,14 @@ function applyDraft(draft: any) {
   if (Array.isArray(draft.boundaries)) form.boundaries = draft.boundaries.join("\n");
   if (Array.isArray(draft.checklist)) form.checklistText = draft.checklist.join("\n");
   if (Array.isArray(draft.activities)) {
-    const valid = new Set(creatives.value.map((c: any) => c.id));
+    const byId = new Map(creatives.value.map((c: any) => [c.id, c.title]));
     form.activities = draft.activities
-      .map((a: any) => (typeof a === "string" ? a : a?.creative_id))
-      .filter((id: any) => typeof id === "string" && valid.has(id));
+      .map((a: any) => {
+        const cid = typeof a === "string" ? a : a?.creative_id || null;
+        const title = typeof a === "string" ? byId.get(a) || "" : a?.title || (cid ? byId.get(cid) || "" : "");
+        return { creative_id: cid, title };
+      })
+      .filter((a: any) => (a.creative_id ? byId.has(a.creative_id) : !!a.title));
   }
   return true;
 }
@@ -129,15 +131,19 @@ async function load() {
 
 onMounted(load);
 
-function toggleActivity(id: string) {
-  const idx = form.activities.indexOf(id);
-  if (idx >= 0) form.activities.splice(idx, 1);
-  else if (form.activities.length >= 30) toast("活动最多 30 项，请先移除已选活动。", "info");
-  else form.activities.push(id);
+function hasActivity(id: string): boolean {
+  return form.activities.some((a) => a.creative_id === id);
 }
 
-function removeActivity(id: string) {
-  form.activities = form.activities.filter((a) => a !== id);
+function toggleActivity(item: any) {
+  const idx = form.activities.findIndex((a) => a.creative_id === item.id);
+  if (idx >= 0) form.activities.splice(idx, 1);
+  else if (form.activities.length >= 30) toast("活动最多 30 项，请先移除已选活动。", "info");
+  else form.activities.push({ creative_id: item.id, title: item.title });
+}
+
+function removeActivity(index: number) {
+  form.activities.splice(index, 1);
 }
 
 function rolesPayload(): Record<string, string> {
@@ -189,7 +195,7 @@ async function save() {
     description: form.description.trim(),
     topic_id: form.topic_id || null,
     scheduled_at: fromLocalInput(form.scheduled_local),
-    activities: form.activities.map((id) => ({ creative_id: id, title: "" })),
+    activities: form.activities.map((a) => ({ creative_id: a.creative_id || null, title: a.title })),
     boundaries: form.boundaries.trim(),
     checklist: splitLines(form.checklistText),
     roles: rolesPayload(),
@@ -309,8 +315,8 @@ async function save() {
         <section class="card form-section">
           <h2 class="form-section-title"><span class="step-no">03</span> 活动内容 <small class="count-badge">{{ form.activities.length }} 项已选</small></h2>
           <p class="form-hint">从创意库里选一些你们都愿意参考的内容，也可以留空，只围绕聊天与陪伴。看到创意不代表同意实践。</p>
-          <div v-if="selectedActivities.length" class="selected-activities">
-            <button v-for="item in selectedActivities" :key="item.id" type="button" class="selected-chip" @click="removeActivity(item.id)">
+          <div v-if="form.activities.length" class="selected-activities">
+            <button v-for="(item, idx) in form.activities" :key="item.creative_id || `custom-${idx}`" type="button" class="selected-chip" @click="removeActivity(idx)">
               {{ item.title }} <Icon name="x" :size="13" />
             </button>
           </div>
@@ -324,11 +330,11 @@ async function save() {
               :key="item.id"
               type="button"
               class="activity-option"
-              :class="{ selected: form.activities.includes(item.id) }"
-              :aria-pressed="form.activities.includes(item.id)"
-              @click="toggleActivity(item.id)"
+              :class="{ selected: hasActivity(item.id) }"
+              :aria-pressed="hasActivity(item.id)"
+              @click="toggleActivity(item)"
             >
-              <span class="activity-check"><Icon v-if="form.activities.includes(item.id)" name="check" :size="14" /></span>
+              <span class="activity-check"><Icon v-if="hasActivity(item.id)" name="check" :size="14" /></span>
               <span class="grow">
                 <strong>{{ item.title }}</strong>
                 <small>{{ item.category }} · 强度 {{ item.intensity }} {{ INTENSITY_LABELS[item.intensity] }}</small>

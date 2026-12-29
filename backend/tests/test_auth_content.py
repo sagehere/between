@@ -137,6 +137,15 @@ def test_setup_join_login_logout_and_permissions(env):
     # Login again works.
     r = c.post("/api/auth/login", json={"username": "alice", "password": ALICE_PASSWORD})
     assert r.status_code == 200
+
+
+def test_lesson_completed_count_excludes_hidden_lessons(couple):
+    a = couple["a"]
+    first = a.get("/api/lessons").json()["items"][0]["id"]
+    assert a.put(f"/api/lessons/{first}/progress", json={"status": "completed"}).status_code == 200
+    assert a.get("/api/lessons").json()["completed_count"] == 1
+    assert a.patch(f"/api/admin/content/lessons/{first}/visibility", json={"is_published": False}).status_code == 200
+    assert a.get("/api/lessons").json()["completed_count"] == 0
     assert c.get("/api/auth/me").json()["user"]["id"] == alice["id"]
 
 
@@ -180,3 +189,12 @@ def test_login_rate_limit(env):
     db.close()
     r = c.post("/api/auth/login", json={"username": "alice", "password": ALICE_PASSWORD})
     assert r.status_code == 200
+
+
+def test_lesson_completed_count_excludes_hidden_lessons(couple):
+    a = couple["a"]
+    first = a.get("/api/lessons").json()["items"][0]["id"]
+    assert a.put(f"/api/lessons/{first}/progress", json={"status": "completed"}).status_code == 200
+    assert a.get("/api/lessons").json()["completed_count"] == 1
+    assert a.patch(f"/api/admin/content/lessons/{first}/visibility", json={"is_published": False}).status_code == 200
+    assert a.get("/api/lessons").json()["completed_count"] == 0

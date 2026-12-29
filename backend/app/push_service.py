@@ -365,7 +365,7 @@ def dispatch_pending(
     *,
     limit_batches: int = 3,
 ) -> dict:
-    sent = failed = cancelled = 0
+    sent = failed = cancelled = deferred = 0
     for _ in range(limit_batches):
         rows = _claim(db, now_iso())
         if not rows:
@@ -407,7 +407,7 @@ def dispatch_pending(
                     (to_iso(now_utc() + timedelta(minutes=30)), row["id"]),
                 )
                 db.commit()
-                cancelled += 1
+                deferred += 1
                 continue
             title = (
                 cipher.decrypt_text(row["title_enc"])
@@ -455,7 +455,7 @@ def dispatch_pending(
             )
             db.commit()
             sent += 1
-    return {"configured": True, "sent": sent, "failed": failed, "cancelled": cancelled}
+    return {"configured": True, "sent": sent, "failed": failed, "cancelled": cancelled, "deferred": deferred}
 
 
 def enqueue_due_reminders(db: sqlite3.Connection, cipher: Cipher, settings: Settings) -> int:

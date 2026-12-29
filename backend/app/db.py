@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Any
 
 SCHEMA_VERSION = 8
 
@@ -587,7 +586,3 @@ def init_db(db_path: str | Path) -> None:
     from .migrations import migrate
 
     migrate(db_path)
-
-
-def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
-    return dict(row) if row is not None else None

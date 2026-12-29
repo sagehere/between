@@ -40,7 +40,7 @@ def list_lessons(
     for item in items:
         if item["category"] not in categories:
             categories.append(item["category"])
-    return {"items": items, "categories": categories, "completed_count": sum(1 for v in progress.values() if v == "completed")}
+    return {"items": items, "categories": categories, "completed_count": sum(1 for row in rows if progress.get(row["id"]) == "completed")}
 
 
 @router.get("/lessons/{lesson_id}")

@@ -5,6 +5,7 @@ import sqlite3
 
 from .crypto import Cipher
 from .library import visible_creative_rows, visible_topic_rows
+from .services import members_of
 
 CHOICES = ("interested", "curious", "not_now", "refuse")
 CHOICE_LABELS = {
@@ -35,7 +36,6 @@ def compute_matches(
     db: sqlite3.Connection,
     cipher: Cipher,
     space_id: int,
-    include_private_hint: bool = False,
 ) -> list[dict]:
     """Return recommendations that require every current member's choice.
 
@@ -43,13 +43,7 @@ def compute_matches(
     are shown only when every member is interested. The result never contains a
     raw choice, a per-option count or the identity of an answerer.
     """
-    members = [
-        row["user_id"]
-        for row in db.execute(
-            "SELECT user_id FROM space_memberships WHERE space_id = ? AND left_at IS NULL ORDER BY user_id",
-            (space_id,),
-        ).fetchall()
-    ]
+    members = [row["id"] for row in members_of(db, space_id)]
     if len(members) < 2:
         return []
     choice_maps = get_choice_map(db, cipher, space_id)

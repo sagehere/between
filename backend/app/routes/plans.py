@@ -21,7 +21,6 @@ from ..services import (
     get_current_confirmations,
     get_roles,
     jloads,
-    member_ids,
     members_of,
     new_plan_id,
     plan_snapshot,
@@ -373,7 +372,14 @@ def update_plan(
         )
     for uid in sorted(new_set - old_set):
         db.execute(
-            "INSERT INTO plan_participants(plan_id, user_id, joined_version, joined_at) VALUES (?,?,?,?)",
+            """
+            INSERT INTO plan_participants(plan_id, user_id, joined_version, joined_at, left_at)
+            VALUES (?,?,?,?,NULL)
+            ON CONFLICT(plan_id, user_id) DO UPDATE SET
+                joined_version = excluded.joined_version,
+                joined_at = excluded.joined_at,
+                left_at = NULL
+            """,
             (plan_id, uid, new_version, ts),
         )
     db.execute(
@@ -412,6 +418,8 @@ def confirm_plan(
     if plan["started_at"]:
         raise HTTPException(status_code=409, detail="探索已经开始，当前无需再次确认")
     ids = active_participant_ids(db, plan_id)
+    if len(ids) < 2 or not role_combo_valid(get_roles(db, plan_id), list(ids)):
+        raise HTTPException(status_code=409, detail="参与者或角色已变动，请先编辑计划重新分配角色")
     version = plan["version"]
     rounds = get_current_confirmations(db, plan_id, version)
     if body.round == 2 and not ids.issubset(rounds[1]):
@@ -517,6 +525,9 @@ def resume_plan(
     plan = _get_plan(db, user, plan_id)
     if plan["lifecycle"] != "paused":
         raise HTTPException(status_code=409, detail="只有暂停中的计划可以恢复")
+    ids = active_participant_ids(db, plan_id)
+    if len(ids) < 2 or not role_combo_valid(get_roles(db, plan_id), list(ids)):
+        raise HTTPException(status_code=409, detail="参与者或角色已变动，请先编辑计划重新分配角色")
     ts = now_iso()
     db.execute(
         "UPDATE plans SET lifecycle = 'active', paused_at = NULL, paused_by = NULL, updated_at = ? WHERE id = ?",

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support import create_plan, ended_plan, ready_plan, start_plan, confirm
+from support import create_plan, ended_plan, ready_plan, start_plan, confirm, submit_review
 
 
 def _matches(client):
@@ -153,3 +153,36 @@ def test_learning_does_not_change_preferences_and_map_is_personal(env, couple):
     a.put("/api/map/revisit/t001", json={"marked": False})
     item_a = next(i for i in a.get("/api/exploration-map").json()["items"] if i["topic_id"] == "t001")
     assert "revisit" not in item_a["statuses"]
+
+
+def test_closing_member_does_not_blank_remaining_matches(env, couple):
+    a, b = couple["a"], couple["b"]
+    sid = a.get("/api/auth/me").json()["spaces"][0]["id"]
+    assert a.patch(f"/api/spaces/{sid}", json={"max_members": 3}).status_code == 200
+    token = a.post(f"/api/spaces/{sid}/invitations", json={"max_uses": 1, "expires_hours": 24}).json()["token"]
+    c = env.client()
+    assert c.post("/api/auth/join", json={
+        "username": "carol", "password": "carolpass12345", "display_name": "Carol", "invite_code": token,
+    }).status_code == 200
+    for client in (a, b, c):
+        assert client.put(f"/api/spaces/{sid}/preferences/t001", json={"choice": "interested"}).status_code == 200
+    assert any(i["topic"]["id"] == "t001" for i in a.get(f"/api/spaces/{sid}/matches").json()["items"])
+    # Carol enters the 15-day account closure cooling period (her preferences are cleared).
+    assert c.post("/api/privacy/close", json={"password": "carolpass12345", "confirm_username": "carol"}).status_code == 200
+    remaining = a.get(f"/api/spaces/{sid}/matches").json()
+    assert remaining["partner_present"] is True
+    assert any(i["topic"]["id"] == "t001" and i["level"] == "creative" for i in remaining["items"])
+
+
+def test_exploration_map_revisit_is_scoped_to_space(env, couple):
+    a, b = couple["a"], couple["b"]
+    alice, bob = couple["alice"], couple["bob"]
+    sid1 = a.get("/api/auth/me").json()["spaces"][0]["id"]
+    plan = ended_plan(a, b, alice["id"], bob["id"], topic_id="t001")
+    submit_review(a, plan["id"], {"will_again": 5}, [])
+    sid2 = a.post("/api/spaces", json={"name": "第二空间", "max_members": 2}).json()["space"]["id"]
+    assert a.put(f"/api/spaces/{sid2}/preferences/t001", json={"choice": "interested"}).status_code == 200
+    item1 = next(i for i in a.get(f"/api/spaces/{sid1}/exploration-map").json()["items"] if i["topic_id"] == "t001")
+    item2 = next(i for i in a.get(f"/api/spaces/{sid2}/exploration-map").json()["items"] if i["topic_id"] == "t001")
+    assert "revisit" in item1["statuses"]
+    assert "revisit" not in item2["statuses"]
